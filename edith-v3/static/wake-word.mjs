@@ -2,6 +2,9 @@
 // 16 kHz PCM -> speech segments -> normalized MFCC sequences -> DTW.
 export const SAMPLE_COUNT = 320;
 const FFT_SIZE = 512, MEL_COUNT = 24, FEATURE_COUNT = 12;
+// Frames are 20 ms. A phrase ends after END_QUIET frames of silence.
+const MIN_FRAMES = 16, MAX_FRAMES = 110, END_QUIET = 30, QUIET_KEEP = 3;
+const NOISE_FLOOR = 1e-2;
 const mel = hz => 2595 * Math.log10(1 + hz / 700);
 const hz = m => 700 * (10 ** (m / 2595) - 1);
 const edge = Array.from({length:MEL_COUNT+2},(_,i)=>Math.floor((FFT_SIZE+1)*hz(mel(100)+(mel(7500)-mel(100))*i/(MEL_COUNT+1))/16000));
@@ -22,7 +25,7 @@ function pcmSamples(buffer) {
   return a;
 }
 function rms(a){return Math.sqrt(a.reduce((s,x)=>s+x*x,0)/a.length);}
-function mfcc(samples) {
+function melEnergies(samples) {
   const re = new Float64Array(FFT_SIZE), im = new Float64Array(FFT_SIZE);
   for(let i=0;i<SAMPLE_COUNT;i++) re[i]=(samples[i]-.95*(samples[i-1]||0))*windowed[i];
   // Iterative radix-2 FFT.
@@ -41,11 +44,13 @@ function mfcc(samples) {
       re[j]=re[a]-r;im[j]=im[a]-q;re[a]+=r;im[a]+=q;
     }
   }
-  const bands=filters.map(filter=>Math.log(1e-9+filter.reduce((s,[i,w])=>s+w*(re[i]**2+im[i]**2),0)));
-  return dct.map(row=>row.reduce((s,w,i)=>s+w*bands[i],0));
+  return filters.map(filter=>filter.reduce((s,[i,w])=>s+w*(re[i]**2+im[i]**2),0));
 }
 export function features(frames) {
-  const seq=frames.map(mfcc);
+  const energies=frames.map(melEnergies);
+  // Ignore detail far below the phrase's loudest band; there it is room noise, not voice.
+  const floor=1e-9+Math.max(...energies.map(e=>Math.max(...e)))*NOISE_FLOOR;
+  const seq=energies.map(e=>{const bands=e.map(x=>Math.log(x+floor));return dct.map(row=>row.reduce((s,w,i)=>s+w*bands[i],0));});
   // Cepstral mean subtraction removes recording-channel bias. Normalize the
   // phrase's total scale, not each frame's energy, to preserve temporal shape.
   const mean=Array(FEATURE_COUNT).fill(0);
@@ -56,7 +61,7 @@ export function features(frames) {
 }
 function frameDistance(a,b){return Math.sqrt(a.reduce((s,x,i)=>s+(x-b[i])**2,0)/a.length);}
 export function distance(a,b) {
-  if(!a?.length||!b?.length||a.length/b.length<.60||a.length/b.length>1.67) return Infinity;
+  if(!a?.length||!b?.length||a.length/b.length<.5||b.length/a.length<.5) return Infinity;
   const n=a.length,m=b.length, band=Math.ceil(Math.max(n,m)*.30);
   let prev=new Float64Array(m+1).fill(Infinity);prev[0]=0;
   for(let i=1;i<=n;i++){
@@ -69,47 +74,72 @@ export function distance(a,b) {
   }
   return prev[m]/Math.max(n,m);
 }
-const validTemplate = t => Array.isArray(t) && t.length>=16&&t.length<=110 && t.every(f=>Array.isArray(f)&&f.length===FEATURE_COUNT&&f.every(Number.isFinite));
+const validTemplate = t => Array.isArray(t) && t.length>=MIN_FRAMES&&t.length<=MAX_FRAMES && t.every(f=>Array.isArray(f)&&f.length===FEATURE_COUNT&&f.every(Number.isFinite));
 export function validateTemplates(ts) {return Array.isArray(ts)&&ts.length===3&&ts.every(validTemplate);}
+// Two recordings this close count as the same phrase during training.
+const SAME_PHRASE = .74;
 export function threshold(templates) {
   if(!validateTemplates(templates))return 0;
   const d=[distance(templates[0],templates[1]),distance(templates[0],templates[2]),distance(templates[1],templates[2])].sort((a,b)=>a-b);
   // Keep the threshold bounded even when enrollment examples are inconsistent.
-  return Math.min(.78,Math.max(.34,d[1]*1.35+.08));
+  return Math.min(.74,Math.max(.66,d[1]*1.3+.12));
 }
 export function match(candidate,templates) {
   if(!validTemplate(candidate)||!validateTemplates(templates))return {accepted:false,score:Infinity,limit:0};
   const scores=templates.map(t=>distance(candidate,t)).sort((a,b)=>a-b);
   const score=(scores[0]+scores[1])/2, limit=threshold(templates);
-  return {accepted:score<=limit && scores[1]<=limit*1.15,score,limit};
+  return {accepted:score<=limit,score,limit};
+}
+// Largest group of mutually similar recordings, and the closest-matching one if
+// several qualify, so a cough or bad take is outvoted instead of blocking training.
+export function consistentSamples(samples) {
+  let best=[], spread=Infinity;
+  const grow=(group,from,worst)=>{
+    if(group.length>best.length||(group.length===best.length&&worst<spread)){best=group;spread=worst;}
+    if(group.length===3)return;
+    for(let i=from;i<samples.length;i++) {
+      if(!validTemplate(samples[i]))continue;
+      const next=Math.max(worst,...group.map(g=>distance(g,samples[i])));
+      if(next<=SAME_PHRASE)grow([...group,samples[i]],i+1,next);
+    }
+  };
+  grow([],0,0);
+  return best;
 }
 export class Segmenter {
-  constructor(){this.noise=.003;this.reset();}
-  reset(){this.frames=[];this.pre=[];this.active=false;this.quiet=0;this.start=0;this.blocked=false;}
+  constructor(){this.heard=0;this.levels=[];this.level=0;this.gate=0;this.reset();}
+  reset(){this.frames=[];this.pre=[];this.active=false;this.quiet=0;this.start=0;this.blocked=false;this.rejected=null;}
   push(buffer) {
+    this.rejected=null;
     if(buffer.byteLength!==SAMPLE_COUNT*2)return null;
     const a=pcmSamples(buffer), level=rms(a);
-    let gate=Math.max(.0055,this.noise*3.2);
-    const loud=level>gate;
+    // The quietest moment of the last two seconds tracks steady room noise. It
+    // updates during sound too, so a fan or AC can never hold the gate open.
+    // Skip digital silence in the first 300 ms, while the microphone starts up.
+    if(++this.heard>15||level>1e-4)this.levels.push(level);
+    if(this.levels.length>100)this.levels.shift();
+    const noise=this.levels.length?Math.min(...this.levels):0;
+    this.level=level;this.gate=Math.max(.004,noise*1.8);
+    const loud=level>this.gate;
     if(this.blocked){
       if(loud)this.quiet=0;
-      else if(++this.quiet>=18)this.reset();
+      else if(++this.quiet>=END_QUIET)this.reset();
       return null;
     }
     if(!this.active) {
-      if(!loud){if(level<this.noise*2.5)this.noise=.98*this.noise+.02*level;this.start=0;}
-      else this.start++;
+      this.start=loud?this.start+1:0;
       this.pre.push(a);if(this.pre.length>4)this.pre.shift();
       if(this.start>=2){this.active=true;this.frames=[...this.pre];this.quiet=0;}
       return null;
     }
-    this.frames.push(a);this.quiet=loud?0:this.quiet+1;
-    if(this.frames.length>110+18){this.blocked=true;this.frames=[];this.quiet=0;return null;}
-    if(this.quiet>=18){
-      // Trim pause, with a small margin for trailing consonants.
-      const phrase=this.frames.slice(0,-Math.max(0,this.quiet-3));
+    this.quiet=loud?0:this.quiet+1;
+    // Keep only a short margin of silence, so "Hey ... EDITH" matches "Hey EDITH".
+    if(this.quiet<=QUIET_KEEP)this.frames.push(a);
+    if(this.frames.length>MAX_FRAMES){this.blocked=true;this.frames=[];this.quiet=0;this.rejected="long";return null;}
+    if(this.quiet>=END_QUIET){
+      const phrase=this.frames;
       this.reset();
-      if(phrase.length<16||phrase.length>110)return null;
+      if(phrase.length<MIN_FRAMES){this.rejected="short";return null;}
       return features(phrase);
     }
     return null;

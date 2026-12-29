@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {Segmenter,features,distance,match,validateTemplates,threshold,shouldForwardWake} from "../static/wake-word.mjs";
+import {Segmenter,consistentSamples,features,distance,match,validateTemplates,threshold,shouldForwardWake} from "../static/wake-word.mjs";
 
 // Synthetic spectrally distinct syllable patterns exercise DSP/DTW.
 // These are not recordings of speech and don't validate real-world accuracy.
@@ -44,7 +44,33 @@ function pcm(frame){
 for(let i=0;i<20;i++)assert.equal(segmenter.push(new ArrayBuffer(640)),null);
 for(const frame of pattern(keyword))assert.equal(segmenter.push(pcm(frame)),null);
 let detected=null;
-for(let i=0;i<25;i++)detected=segmenter.push(new ArrayBuffer(640))||detected;
+for(let i=0;i<35;i++)detected=segmenter.push(new ArrayBuffer(640))||detected;
 assert.ok(detected);
 assert.ok(detected.length>=16);
+
+// Steady room noise must not hold the gate open, and a pause between the words
+// must not split the phrase.
+function hear(frames,noise,seg=new Segmenter()){
+  let seed=1,found=null;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647-.5;
+  const silent=n=>Array.from({length:n},()=>new Float32Array(320));
+  for(const frame of [...silent(100),...frames,...silent(40)])found=seg.push(pcm(frame.map(x=>x+rnd()*2*noise)))||found;
+  return found;
+}
+const gap=n=>Array.from({length:n},()=>new Float32Array(320));
+const whole=pattern(keyword), split=[...whole.slice(0,33),...gap(22),...whole.slice(33)];
+for(const noise of [.0005,.01,.03])assert.ok(hear(whole,noise),"heard over noise "+noise);
+const trained=[0,1,2].map(()=>hear(whole,.0005));
+assert.ok(match(hear(split,.0005),trained).accepted);
+const short=new Segmenter();let reason=null;
+for(const frame of [...gap(20),...whole.slice(0,5),...gap(40)]){short.push(pcm(frame));reason??=short.rejected;}
+assert.equal(reason,"short");
+// Digital silence at microphone start-up must not make room noise look like speech.
+const startup=new Segmenter();let falseStart=null;
+for(let i=0;i<200;i++){startup.push(i<10?new ArrayBuffer(640):pcm(new Float32Array(320).map((_,j)=>.02*Math.sin(j*1.7+i))));falseStart??=startup.rejected;}
+assert.equal(falseStart,null);
+// A bad first take is outvoted instead of blocking training.
+const bad=features(pattern(other));
+assert.equal(consistentSamples([bad]).length,1);
+assert.deepEqual(consistentSamples([bad,...ts]),ts);
+assert.equal(consistentSamples([]).length,0);
 console.log("Local wake DSP, matching, segmentation and privacy routing checks passed.");

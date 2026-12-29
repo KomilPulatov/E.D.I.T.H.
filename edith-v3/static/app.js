@@ -1,15 +1,23 @@
-import {Segmenter, validateTemplates, distance, match, shouldForwardWake} from "./wake-word.mjs?v=3";
+import {Segmenter, validateTemplates, consistentSamples, match, shouldForwardWake} from "./wake-word.mjs?v=7";
 import { ECHO_TAIL_MS, audioFrame, isOutputBusy, voiceStatus } from "./voice-policy.mjs?v=3";
+import { DEFAULT_PAIR, choosePair, modeMessage, validPair } from "./translation.mjs?v=4";
+import { isEndingPhrase } from "./conversation.mjs?v=8";
 const $ = id => document.getElementById(id);
 let ws, audio, worklet, micStream, micSource, silentGain, cameraStream, frameTimer, timer;
 let connected = false, listening = false, startingMic = false, cameraStarting = false;
 let generation = 0;
 let voiceMode = "manual", responding = false, holdUntil = 0, tailTimer;
 let pendingResponse = false;
-let wakePhase = "idle", wakeTemplates = [], training = [], wakeReplyComplete = false, wakeTimer, wakeSpeechStarted = false;
-const phraseStore = "edith-wake-template-v1";
-const wakeDetector = new Segmenter();
-try { const saved = JSON.parse(localStorage.getItem(phraseStore)||"null"); if(validateTemplates(saved)) wakeTemplates=saved; } catch {}
+let wakePhase = "idle", wakeTemplates = [], training = [], takes = [], wakeHint = "", levelTick = 0;
+// aiWanted: we asked the server for a Gemini session. aiLive: it is open. outbox: said while it was opening.
+let aiWanted = false, aiLive = false, outbox = [];
+let heard = "", heardAt = 0, endTimer, idleTimer, cameraPrimed = false;
+const IDLE_LIMIT_MS = 120000;
+const phraseStore = "edith-wake-template-v2"; // v1 features are not comparable
+let wakeDetector = new Segmenter();
+const pairStore = "edith-translation-pair-v1";
+let purpose = "assistant", languages = {}, languagePair = DEFAULT_PAIR;
+try { localStorage.removeItem("edith-wake-template-v1"); const saved = JSON.parse(localStorage.getItem(phraseStore)||"null"); if(validateTemplates(saved)) wakeTemplates=saved; } catch {}
 let nextPlay = 0, playing = new Set(), userLine, assistantLine, frameLast = 0;
 const notice = text => { $("notice").textContent = text; };
 const status = text => { $("status").textContent = text; $("status").dataset.online = String(connected); };
@@ -17,11 +25,10 @@ function voiceState() {
   return {connected, listening, responding, queued:playing.size, now:performance.now(), holdUntil};
 }
 function refreshVoice() {
-  if (wakePhase==="active" && wakeReplyComplete && !isOutputBusy(voiceState())) returnToStandby();
   if (connected) {
     if(wakePhase==="enroll") status("Training");
     else if(wakePhase==="standby") status("Standby");
-    else if(wakePhase==="active" && !isOutputBusy(voiceState()) && !wakeSpeechStarted) status("Ask now");
+    else if(aiWanted && !aiLive) status("Connecting");
     else status(pendingResponse && !isOutputBusy(voiceState()) ? "Thinking" : voiceStatus(voiceState()));
   }
   const muted = listening && isOutputBusy(voiceState());
@@ -29,97 +36,178 @@ function refreshVoice() {
   const label = listening ? (local ? "Microphone live · processed locally only" : muted ? "Microphone muted during reply" : "Microphone live · audio sent to Gemini") : "Microphone off";
   if ($("micState").textContent !== label) $("micState").textContent = label;
   $("micState").dataset.active = String(listening && !muted);
-  $("question").disabled = listening;
-  $("textForm").querySelector("button").disabled = listening;
+  $("question").disabled = $("textForm").querySelector("button").disabled = listening || !aiWanted;
 }
 function refreshMode() {
   $("manualMode").setAttribute("aria-pressed", String(voiceMode === "manual"));
   $("autoMode").setAttribute("aria-pressed", String(voiceMode === "auto"));
   $("wakeMode").setAttribute("aria-pressed", String(voiceMode === "wake"));
   $("manualMode").disabled = $("autoMode").disabled = $("wakeMode").disabled = listening || startingMic;
+  const translating = purpose === "translate", locked = listening || startingMic || cameraStarting;
+  $("assistantPurpose").setAttribute("aria-pressed", String(!translating));
+  $("translatePurpose").setAttribute("aria-pressed", String(translating));
+  $("assistantPurpose").disabled = $("translatePurpose").disabled = $("languageA").disabled = $("languageB").disabled = locked;
+  $("translateSetup").hidden = !translating;
+  $("wakeMode").disabled ||= translating;
+  $("languageA").value = languagePair[0]; $("languageB").value = languagePair[1];
+  $("question").placeholder = translating ? "Or type something to translate" : "Or type a question";
   $("wakeSetup").hidden = voiceMode !== "wake";
   $("enrolled").textContent = wakePhase==="enroll" ? training.length+"/3" : wakeTemplates.length===3 ? "Trained" : "Not trained";
   $("trainWake").disabled = $("forgetWake").disabled = listening || startingMic;
   $("forgetWake").disabled ||= !wakeTemplates.length;
   if(voiceMode==="wake"){
-    $("talkLabel").textContent = wakePhase==="enroll" ? "Cancel training" : listening ? "Stop wake mode" : "Start wake standby";
-    $("wakeHelp").textContent = wakePhase==="enroll" ? "Say “Hey EDITH” once, then pause until the sample is accepted." : wakePhase==="standby" ? "Say “Hey EDITH” and pause for the activation tone." : wakePhase==="active" ? "Ask one question. EDITH returns to standby after answering." : wakeTemplates.length===3 ? "Voice features are stored on this browser when local storage is available." : "Say “Hey EDITH” three times, pausing between samples. Phrase features stay on this phone.";
+    $("talkLabel").textContent = wakePhase==="enroll" ? "Cancel training" : wakePhase==="active" ? "End conversation" : listening ? "Stop waiting" : "Wait for “Hey EDITH”";
+    $("wakeHelp").textContent = wakePhase==="enroll" ? "Say “Hey EDITH” once, then pause until the sample is accepted." : wakePhase==="standby" ? "Waiting. Say “Hey EDITH” to turn on the camera and AI." : wakePhase==="active" ? "Talk freely. Say “got it” or “thank you” when you are done." : wakeTemplates.length===3 ? "Your phrase is trained. The camera and AI stay off until you say it." : "Say “Hey EDITH” three times, pausing between samples. Phrase features stay on this phone.";
   } else {
     $("talkLabel").textContent = listening ? (voiceMode === "auto" ? "Stop microphone" : "Tap to finish") : (voiceMode === "auto" ? "Start hands-free" : "Tap to speak");
   }
-  $("cameraButton").disabled = cameraStarting || (voiceMode==="wake" && wakePhase!=="active");
+  if(wakeHint && (wakePhase==="enroll"||wakePhase==="standby")) $("wakeHelp").textContent = wakeHint;
+  $("wakeMeter").hidden = !(wakePhase==="enroll"||wakePhase==="standby");
+  const asleep = !shouldForwardWake(voiceMode,wakePhase);
+  $("cameraButton").disabled = cameraStarting || translating || asleep;
+  $("placeholder").querySelector("p").textContent = asleep ? "Camera turns on with “Hey EDITH”" : "Camera is off";
   refreshVoice();
 }
 function setVoiceMode(mode) {
   if (listening || startingMic) return;
   voiceMode = mode;
-  if(mode==="wake") stopCamera();
+  if (mode === "wake") { stopCamera(); stopAI(); } else startAI();
   refreshMode();
 }
+function applyPurpose(next, pair = languagePair) {
+  if (!connected || listening || startingMic || cameraStarting || !validPair(pair, languages)) { refreshMode(); return; }
+  if (aiLive && !send(modeMessage(next, pair))) return;
+  purpose = next; languagePair = pair;
+  // Drop any reply still playing from the previous mode.
+  stopPlayback(); responding = pendingResponse = false; userLine = assistantLine = null;
+  if (purpose === "translate") {
+    stopCamera(); if (voiceMode === "wake") voiceMode = "manual";
+    startAI(); // Sends the translation instruction itself if the session is still opening.
+    try { localStorage.setItem(pairStore, JSON.stringify(pair)); } catch {}
+  }
+  notice(""); refreshMode();
+}
+function loadLanguages(list) {
+  languages = list || {}; languagePair = DEFAULT_PAIR;
+  try { const saved = JSON.parse(localStorage.getItem(pairStore)||"null"); if (validPair(saved, languages)) languagePair = saved; } catch {}
+  for (const id of ["languageA", "languageB"]) $(id).replaceChildren(...Object.entries(languages).map(([code, name]) => new Option(name, code)));
+}
+$("assistantPurpose").onclick = () => { if (purpose !== "assistant") applyPurpose("assistant"); };
+$("translatePurpose").onclick = () => { if (purpose !== "translate") applyPurpose("translate"); };
+$("languageA").onchange = e => applyPurpose("translate", choosePair(languagePair, 0, e.target.value));
+$("languageB").onchange = e => applyPurpose("translate", choosePair(languagePair, 1, e.target.value));
 $("manualMode").onclick = () => setVoiceMode("manual");
 $("autoMode").onclick = () => setVoiceMode("auto");
 $("wakeMode").onclick = () => setVoiceMode("wake");
 $("trainWake").onclick = () => startMicrophone("enroll");
 $("forgetWake").onclick = () => { wakeTemplates=[]; try{localStorage.removeItem(phraseStore);}catch{} refreshMode(); notice("Wake phrase forgotten."); };
 function acceptTraining(sample) {
-  // Enrollment examples need broadly comparable durations and feature patterns.
-  if(training.length && Math.min(...training.map(t=>distance(sample,t)))>1.15){notice("Sample differs too much. Repeat the same phrase clearly.");return;}
-  training.push(sample); notice("Sample "+training.length+" of 3 accepted.");
+  // Keep every recent take: three that agree finish training, so one bad take cannot block it.
+  const before=training.length;
+  takes=[...takes,sample].slice(-9); training=consistentSamples(takes);
+  wakeHint=training.length>before ? "Got it: "+training.length+" of 3. Say “Hey EDITH” again." : "That one sounded different. Say “Hey EDITH” again the same way.";
   if(training.length===3){
     wakeTemplates=training.slice();
-    try{localStorage.setItem(phraseStore,JSON.stringify(wakeTemplates));notice("Wake phrase trained and saved on this browser.");}catch{notice("Wake phrase trained for this tab only.");}
-    cleanupMic(false);
-  } else refreshMode();
+    try{localStorage.setItem(phraseStore,JSON.stringify(wakeTemplates));notice("Trained and saved on this browser.");}catch{notice("Trained for this tab only.");}
+    // Go straight to waiting, so the next "Hey EDITH" already works.
+    training=[];takes=[];wakeHint="";wakePhase="standby";wakeDetector.reset();
+  }
+  refreshMode();
+}
+function tone(from, to) {
+  // A brief local interface tone. It is never uploaded.
+  if (audio?.state !== "running") return;
+  try {
+    const osc=audio.createOscillator(),gain=audio.createGain(),now=audio.currentTime;
+    osc.frequency.setValueAtTime(from,now);osc.frequency.linearRampToValueAtTime(to,now+.14);
+    gain.gain.setValueAtTime(.05,now);gain.gain.exponentialRampToValueAtTime(.001,now+.18);
+    osc.connect(gain);gain.connect(audio.destination);osc.start(now);osc.stop(now+.2);
+  } catch {}
+  holdUntil=performance.now()+350;
+  clearTimeout(tailTimer);tailTimer=setTimeout(refreshVoice,365);
 }
 function activateWake() {
   if(wakePhase!=="standby")return;
-  wakePhase="active";wakeReplyComplete=false;wakeSpeechStarted=false;pendingResponse=false;
-  userLine=assistantLine=null;clearTimeout(wakeTimer);
-  // A brief single interface tone confirms activation. Do not upload the tone.
-  if(audio?.state==="running"){
-    try{
-      const osc=audio.createOscillator(),gain=audio.createGain(),now=audio.currentTime;
-      osc.frequency.value=740;gain.gain.setValueAtTime(.045,now);gain.gain.exponentialRampToValueAtTime(.001,now+.12);
-      osc.connect(gain);gain.connect(audio.destination);osc.start(now);osc.stop(now+.14);
-    }catch{}
-  }
-  holdUntil=performance.now()+350;
-  clearTimeout(tailTimer);tailTimer=setTimeout(refreshVoice,365);
-  notice("Wake phrase detected. Ask after the tone.");
-  wakeTimer=setTimeout(()=>{if(wakePhase==="active"){notice("Wake window expired. Say “Hey EDITH” again.");returnToStandby();}},25000);
-  refreshMode();
+  wakePhase="active";wakeHint="";heard="";pendingResponse=false;userLine=assistantLine=null;
+  notice("");tone(620,880);armIdle();
+  startAI();startCamera();refreshMode();
 }
-function returnToStandby(){
+function endConversation(message) {
   if(wakePhase!=="active")return;
-  wakePhase="standby";wakeReplyComplete=false;wakeSpeechStarted=false;pendingResponse=false;
-  clearTimeout(wakeTimer);wakeDetector.reset();stopCamera();
-  send({type:"audio_end"});refreshMode();
+  wakePhase="standby";wakeHint="";heard="";
+  clearTimeout(endTimer);clearTimeout(idleTimer);
+  stopAI();stopCamera();stopPlayback();responding=pendingResponse=false;userLine=assistantLine=null;
+  wakeDetector.reset();tone(620,410);notice(message);refreshMode();
+}
+function listenForEnding(text) {
+  if(wakePhase!=="active")return;
+  // Transcripts arrive in pieces, sometimes after the turn: join close ones, then wait for a pause.
+  const now=performance.now();if(now-heardAt>2500)heard="";
+  heardAt=now;heard+=text;
+  clearTimeout(endTimer);
+  endTimer=setTimeout(()=>{if(isEndingPhrase(heard))endConversation("Conversation ended. Say “Hey EDITH” to start again.");},700);
+}
+function armIdle() {
+  // Do not leave the camera and AI running if the ending phrase is forgotten or missed.
+  clearTimeout(idleTimer);
+  idleTimer=setTimeout(()=>{if(isOutputBusy(voiceState()))armIdle();else endConversation("Ended after two quiet minutes. Say “Hey EDITH” to start again.");},IDLE_LIMIT_MS);
+}
+function showLevel(){
+  // Log scale; the bar lights up when the detector counts the sound as speech.
+  const pct=Math.max(0,Math.min(100,(20*Math.log10(wakeDetector.level+1e-5)+60)*2));
+  $("wakeLevel").style.width=pct+"%";$("wakeMeter").dataset.heard=String(wakeDetector.level>wakeDetector.gate);
 }
 function handleMicFrame(buffer){
   if(!listening||!connected)return;
   if(!shouldForwardWake(voiceMode,wakePhase)){
     if(wakePhase==="standby"&&isOutputBusy(voiceState())){wakeDetector.reset();return;}
     const sample=wakeDetector.push(buffer);
-    if(!sample)return;
+    if(++levelTick%5===0)showLevel();
+    if(!sample){
+      if(wakeDetector.rejected&&wakePhase==="enroll"){wakeHint=wakeDetector.rejected==="short"?"Too short. Say the whole phrase: “Hey EDITH”.":"Too long. Say only “Hey EDITH”, then stay quiet for a second.";refreshMode();}
+      return;
+    }
     if(wakePhase==="enroll")acceptTraining(sample);
-    if(wakePhase==="standby"){
+    else if(wakePhase==="standby"){
       const result=match(sample,wakeTemplates);
       if(result.accepted)activateWake();
+      else {wakeHint=result.score<=result.limit*1.25?"Almost. Say “Hey EDITH” the way you trained it.":"Heard something, but not “Hey EDITH”.";refreshMode();}
     }
     return;
   }
-  if(wakePhase==="active"&&!isOutputBusy(voiceState())&&!wakeSpeechStarted){
-    const samples=new DataView(buffer);let sum=0;
-    for(let i=0;i<samples.byteLength;i+=2){const x=samples.getInt16(i,true)/32768;sum+=x*x;}
-    if(Math.sqrt(sum/(samples.byteLength/2))>.012){wakeSpeechStarted=true;refreshVoice();}
-  }
-  const out=audioFrame(buffer,voiceState());if(out)send({type:"audio",data:encode(out)});
+  const out=audioFrame(buffer,voiceState());if(out)sendInput({type:"audio",data:encode(out)});
 }
 function send(event) {
   if (ws?.readyState !== WebSocket.OPEN) return false;
   // Prevent runaway backlog on a weak connection.
   if (ws.bufferedAmount > 500000) { notice("Network is too slow. Please reconnect."); ws.close(); return false; }
   ws.send(JSON.stringify(event)); return true;
+}
+function sendInput(event) {
+  if (aiLive) return send(event);
+  // Keep what is said while Gemini connects (8 s at most); a stale camera frame is useless.
+  if (!aiWanted || event.type === "frame") return false;
+  outbox.push(event); if (outbox.length > 400) outbox.shift();
+  return true;
+}
+function startAI() {
+  if (aiWanted || !send({type:"start"})) return;
+  aiWanted = true; aiLive = false; outbox = [];
+}
+function stopAI() {
+  if (aiWanted) send({type:"stop"});
+  aiWanted = aiLive = false; outbox = []; clearInterval(timer); $("sessionTime").textContent = "AI OFF";
+}
+function onLive(limit) {
+  if (!aiWanted) return;
+  aiLive = true;
+  if (purpose === "translate") send(modeMessage(purpose, languagePair));
+  for (const event of outbox) send(event);
+  outbox = []; clearInterval(timer);
+  let seconds = limit || 600;
+  const tick = () => { $("sessionTime").textContent = Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2,"0"); if (seconds > 0) seconds--; };
+  tick(); timer = setInterval(tick,1000);
+  frameLast = -1000; frame(); refreshMode();
 }
 function encode(buffer) {
   let s = ""; for (const b of new Uint8Array(buffer)) s += String.fromCharCode(b); return btoa(s);
@@ -167,29 +255,26 @@ function playPCM(data, mime) {
 }
 function onContent(c) {
   if (c.interrupted) { stopPlayback(); responding = false; pendingResponse = false; }
-  if (c.inputTranscription?.text) transcript("YOU", c.inputTranscription.text);
-  if (c.outputTranscription?.text) { responding = true; pendingResponse = false; transcript("EDITH", c.outputTranscription.text); }
+  if (c.inputTranscription?.text) { transcript("YOU", c.inputTranscription.text); listenForEnding(c.inputTranscription.text); }
+  if (wakePhase === "active") armIdle();
+  if (c.outputTranscription?.text) { responding = true; pendingResponse = false; transcript(purpose === "translate" ? "TRANSLATION" : "EDITH", c.outputTranscription.text); }
   for (const part of c.modelTurn?.parts || []) {
     if (part.inlineData?.mimeType?.startsWith("audio/pcm")) { responding = true; pendingResponse = false; playPCM(part.inlineData.data, part.inlineData.mimeType); }
   }
-  if(wakePhase==="active" && (c.outputTranscription?.text || c.modelTurn?.parts?.length)){
-    clearTimeout(wakeTimer);wakeTimer=setTimeout(()=>{if(wakePhase==="active"){stopPlayback();responding=false;returnToStandby();notice("Wake window ended.");}},75000);
-  }
   if (c.generationComplete || c.turnComplete) { responding = false; pendingResponse = false; }
-  if(wakePhase==="active" && c.turnComplete)wakeReplyComplete=true;
-  if (c.turnComplete) userLine = assistantLine = null;
+  if (c.turnComplete) { userLine = assistantLine = null; heardAt = -Infinity; } // The next words are a new utterance.
   refreshVoice();
 }
 function cleanupMic(end = false) {
   const wasListening = listening, forwarded = shouldForwardWake(voiceMode,wakePhase);
-  listening = false; wakePhase="idle"; training=[]; wakeReplyComplete=false; wakeSpeechStarted=false; clearTimeout(wakeTimer);wakeDetector.reset();
-  if(voiceMode==="wake")stopCamera();
+  listening = false; wakePhase="idle"; training=[]; takes=[]; wakeHint=""; clearTimeout(endTimer); clearTimeout(idleTimer); wakeDetector.reset();
+  if (voiceMode === "wake") { stopAI(); stopCamera(); stopPlayback(); responding = pendingResponse = false; }
   if (worklet) { worklet.port.onmessage = null; worklet.disconnect(); }
   micSource?.disconnect(); silentGain?.disconnect(); micStream?.getTracks().forEach(t => t.stop());
   worklet = micSource = silentGain = micStream = null;
   $("talk").setAttribute("aria-pressed", "false");
-  if (end && wasListening && forwarded) {
-    send({type:"audio_end"});
+  if (end && wasListening && forwarded && voiceMode !== "wake") {
+    sendInput({type:"audio_end"});
     // Auto VAD may already have ended the turn; stopping the mic is not another request.
     pendingResponse = voiceMode === "manual" && !responding && !playing.size;
   }
@@ -202,10 +287,10 @@ function stopCamera() {
   $("cameraButton").textContent = "Enable camera"; $("vision").textContent = "VISION OFF";
 }
 function reset() {
-  generation++; connected = false; responding = pendingResponse = false; cleanupMic(); stopCamera(); stopPlayback(); clearInterval(timer);
+  generation++; connected = false; responding = pendingResponse = false; cleanupMic(); stopCamera(); stopPlayback(); clearInterval(timer); aiWanted = aiLive = false; outbox = [];
   if (audio) { audio.close().catch(()=>{}); audio = null; }
   ws = null; $("session").hidden = true; $("login").hidden = false; $("connect").disabled = false;
-  $("access").value = ""; startingMic = cameraStarting = false; $("talk").disabled = $("cameraButton").disabled = false; voiceMode = "manual"; refreshMode(); status("Offline");
+  $("access").value = ""; startingMic = cameraStarting = false; $("talk").disabled = $("cameraButton").disabled = false; voiceMode = "manual"; purpose = "assistant"; refreshMode(); status("Offline");
 }
 $("connectForm").addEventListener("submit", async e => {
   e.preventDefault(); if (ws) return; notice(""); $("connect").disabled = true; status("Connecting"); const g = ++generation;
@@ -220,11 +305,10 @@ $("connectForm").addEventListener("submit", async e => {
       if (ws !== socket) return;
       const msg = JSON.parse(event.data);
       if (msg.type === "ready") {
-        connected = true; $("login").hidden = true; $("session").hidden = false; $("messages").replaceChildren(); userLine = assistantLine = null; refreshMode();
-        let seconds = msg.limit || 600;
-        const tick = () => { $("sessionTime").textContent = Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2,"0"); if (seconds-- <= 0) socket.close(); };
-        tick(); timer = setInterval(tick,1000);
-      } else if (msg.type === "content") onContent(msg.data);
+        connected = true; $("login").hidden = true; $("session").hidden = false; $("messages").replaceChildren(); userLine = assistantLine = null; loadLanguages(msg.languages); startAI(); refreshMode();
+      } else if (msg.type === "live") onLive(msg.limit);
+      else if (msg.type === "ended") { if (voiceMode === "wake") endConversation($("notice").textContent || "The AI connection ended."); else if (aiWanted) socket.close(); }
+      else if (msg.type === "content") { if (aiLive) onContent(msg.data); }
       else if (msg.type === "notice" || msg.type === "error") notice(msg.message);
     };
     socket.onerror = () => { if (ws === socket) notice("Connection failed. Check that the EDITH server is running."); };
@@ -235,6 +319,7 @@ $("disconnect").onclick = () => { ws?.close(); reset(); notice("Session ended.")
 $("clear").onclick = () => { $("messages").replaceChildren(); userLine = assistantLine = null; };
 $("talk").onclick = () => {
   if (!connected || startingMic)return;
+  if(wakePhase==="active"){endConversation("Conversation ended.");return;}
   if(listening){cleanupMic(true);return;}
   if(voiceMode==="wake" && !validateTemplates(wakeTemplates)){notice("Train the wake phrase first.");return;}
   return startMicrophone(voiceMode==="wake"?"standby":"normal");
@@ -248,15 +333,16 @@ async function startMicrophone(intent){
     stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true},video:false});
     if (g !== generation || !connected) { stream.getTracks().forEach(t=>t.stop()); return; }
     micStream = stream;
+    if (intent !== "normal") await primeCamera();
     await audio.audioWorklet.addModule("/static/pcm-worklet.js");
     if (g !== generation || !connected) { stream.getTracks().forEach(t=>t.stop()); return; }
     micSource = audio.createMediaStreamSource(micStream); worklet = new AudioWorkletNode(audio,"edith-pcm");
     silentGain = audio.createGain(); silentGain.gain.value = 0;
     // Retain any ongoing reply; if it is playing, echo guard mutes the new stream.
     userLine = assistantLine = null; pendingResponse = false;
-    wakeDetector.reset();
-    if(intent==="enroll"){training=[];wakePhase="enroll";notice("Say “Hey EDITH” once, then pause.");}
-    else if(intent==="standby"){wakePhase="standby";notice("Wake standby is local. Say “Hey EDITH”.");}
+    wakeDetector = new Segmenter(); // Relearn room noise each time the microphone starts.
+    if(intent==="enroll"){training=[];takes=[];wakePhase="enroll";notice("Say “Hey EDITH” once, then pause.");}
+    else if(intent==="standby"){wakePhase="standby";}
     worklet.port.onmessage = e => handleMicFrame(e.data);
     micSource.connect(worklet); worklet.connect(silentGain); silentGain.connect(audio.destination);
     listening = true; $("talk").setAttribute("aria-pressed","true"); refreshMode();
@@ -267,19 +353,27 @@ async function startMicrophone(intent){
 }
 const canvas = document.createElement("canvas");
 function frame() {
-  if(!shouldForwardWake(voiceMode,wakePhase))return;
+  if(!aiLive||!shouldForwardWake(voiceMode,wakePhase))return;
   const video = $("camera"); if (!cameraStream || video.readyState < 2 || !video.videoWidth || !connected) return;
   if (performance.now() - frameLast < 1000) return;
   frameLast = performance.now(); const scale = Math.min(1, 768 / Math.max(video.videoWidth,video.videoHeight));
   canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale);
   canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);
   const data = canvas.toDataURL("image/jpeg",.7).split(",")[1];
-  if (data.length <= 240000) send({type:"frame",data});
+  if (data.length <= 240000) sendInput({type:"frame",data});
 }
-$("cameraButton").onclick = async () => {
-  if (!connected || cameraStarting || !shouldForwardWake(voiceMode,wakePhase)) return;
-  if (cameraStream) {stopCamera(); return;}
-  cameraStarting=true; $("cameraButton").disabled=true; const g=generation; let stream;
+async function primeCamera() {
+  // Ask for permission on the tap, so "Hey EDITH" can turn the camera on without a prompt.
+  if (cameraPrimed) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+    stream.getTracks().forEach(t=>t.stop()); cameraPrimed = true;
+  } catch { notice("Camera not allowed. EDITH will work by voice only."); }
+}
+$("cameraButton").onclick = () => { if (cameraStream) stopCamera(); else startCamera(); };
+async function startCamera() {
+  if (!connected || cameraStarting || cameraStream || !shouldForwardWake(voiceMode,wakePhase)) return;
+  cameraStarting=true; refreshMode(); const g=generation; let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:640}},audio:false});
     if (g!==generation || !connected || !shouldForwardWake(voiceMode,wakePhase)){stream.getTracks().forEach(t=>t.stop());return;}
@@ -289,11 +383,11 @@ $("cameraButton").onclick = async () => {
     frame(); frameTimer=setInterval(frame,1050);
   }catch(e){stream?.getTracks().forEach(t=>t.stop());if(g===generation){stopCamera();notice("Camera unavailable: "+e.message);}}
   finally{if(g===generation){cameraStarting=false;refreshMode();}}
-};
+}
 $("textForm").addEventListener("submit",async e=>{
   e.preventDefault(); const text=$("question").value.trim(); if(!connected||!text||listening)return;
   await audio.resume(); stopPlayback(); responding=false; userLine=assistantLine=null; addLine("YOU",text);
-  if(send({type:"text",data:text})){ $("question").value="";pendingResponse=true;refreshVoice();}
+  if(sendInput({type:"text",data:text})){ $("question").value="";pendingResponse=true;refreshVoice();}
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden && ws){ws.close();reset();notice("Session closed while the app was in the background.");}});
 window.addEventListener("pagehide",()=>{ws?.close();reset();});

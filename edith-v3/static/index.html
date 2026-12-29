@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>EDITH</title>
 <link rel="manifest" href="/static/manifest.json">
-<link rel="stylesheet" href="/static/style.css?v=3">
+<link rel="stylesheet" href="/static/style.css?v=5">
 </head>
 <body>
 <main>
@@ -24,6 +24,21 @@
     <section class="conversation"><div class="section-title"><h2>Conversation</h2><button id="clear" class="quiet">Clear</button></div><div id="messages" aria-live="polite" class="messages"><p class="empty">Ask EDITH about anything around you.</p></div></section>
     <div class="controls">
       <fieldset class="voice-mode">
+        <legend>EDITH is your</legend>
+        <div class="mode-options">
+          <button id="assistantPurpose" class="mode-option" aria-pressed="true" type="button">Assistant</button>
+          <button id="translatePurpose" class="mode-option" aria-pressed="false" type="button">Translator</button>
+        </div>
+      </fieldset>
+      <div id="translateSetup" class="wake-panel" hidden>
+        <div class="language-pair">
+          <select id="languageA" aria-label="First language"></select>
+          <span aria-hidden="true">⇄</span>
+          <select id="languageB" aria-label="Second language"></select>
+        </div>
+        <p>Speak either language and EDITH says it in the other. Let each translation finish before the next person speaks.</p>
+      </div>
+      <fieldset class="voice-mode">
         <legend>Voice mode</legend>
         <div class="mode-options">
           <button id="manualMode" class="mode-option" aria-pressed="true" type="button">Tap to talk</button>
@@ -33,17 +48,18 @@
       </fieldset>
       <div id="wakeSetup" class="wake-panel" hidden>
         <div class="section-title"><h2>Wake phrase</h2><span id="enrolled" class="tag">Not trained</span></div>
-        <p id="wakeHelp">Teach EDITH your voice by saying “Hey EDITH” three times, with a pause after each.</p>
+        <p id="wakeHelp">Say “Hey EDITH” three times, pausing after each.</p>
+        <div id="wakeMeter" class="wake-meter" aria-hidden="true" hidden><span id="wakeLevel"></span></div>
         <div class="mode-options"><button id="trainWake" type="button">Train on this phone</button><button id="forgetWake" type="button">Forget phrase</button></div>
       </div>
       <p id="micState" class="mic-state" role="status">Microphone off</p>
       <button id="talk" class="talk" aria-pressed="false"><span class="mic" aria-hidden="true">◉</span><span id="talkLabel">Tap to speak</span></button>
       <form id="textForm" class="text-form"><input id="question" aria-label="Your question" placeholder="Or type a question" maxlength="2000" autocomplete="off"><button type="submit">Send</button></form>
     </div>
-    <p class="privacy">Wake standby processes audio locally and sends no microphone audio or camera frames. It requires the app in the foreground. Active sessions stream enabled inputs to Gemini; no recordings or transcripts are saved by EDITH.</p>
+    <p class="privacy">While waiting for “Hey EDITH”, audio is processed on this phone only, and the camera and AI connection are off. During a conversation, enabled inputs stream to Gemini. Keep the app in the foreground; no recordings or transcripts are saved by EDITH.</p>
   </section>
   <p id="notice" role="alert"></p>
 </main>
-<script type="module" src="/static/app.js?v=3"></script>
+<script type="module" src="/static/app.js?v=9"></script>
 </body>
 </html>

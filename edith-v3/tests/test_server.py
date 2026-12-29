@@ -52,6 +52,18 @@ class ServerTest(unittest.TestCase):
         for event in ({"type":"setup"}, {"type":"audio","data":"a"*24001}, {"type":"text","data":"  "}, []):
             with self.assertRaises(ValueError): server.convert_input(event)
 
+    def test_translation_mode(self):
+        def text(event): return server.convert_input(event)["contextUpdate"]["systemInstruction"]["parts"][0]["text"]
+        translate = text({"type":"mode","mode":"translate","languages":["en","uz"],"text":"injected"})
+        self.assertIn("between English and Uzbek", translate)
+        self.assertNotIn("injected", translate)
+        setup = server.setup_message("m")["setup"]["systemInstruction"]["parts"][0]["text"]
+        self.assertEqual(text({"type":"mode","mode":"assistant"}), setup)
+        for pair in (None, [], ["en"], ["en","en"], ["en","xx"], ["en",["uz"]], ["en","uz","ru"], "en"):
+            with self.assertRaises(ValueError): server.convert_input({"type":"mode","mode":"translate","languages":pair})
+        for mode in (None, "other", []):
+            with self.assertRaises(ValueError): server.convert_input({"type":"mode","mode":mode})
+
     @patch.dict(os.environ, {"GEMINI_API_KEY":"fake-key","EDITH_ACCESS_CODE":CODE})
     def test_bad_password(self):
         with TestClient(server.app) as client, client.websocket_connect("/live", headers=ORIGIN) as ws:
@@ -64,7 +76,13 @@ class ServerTest(unittest.TestCase):
         with patch.object(server,"connect",return_value=fake):
             with TestClient(server.app) as client, client.websocket_connect("/live",headers=ORIGIN) as ws:
                 ws.send_json({"code":CODE})
-                self.assertEqual(ws.receive_json()["type"],"ready")
+                ready = ws.receive_json()
+                self.assertEqual(ready["type"],"ready")
+                self.assertEqual(ready["languages"]["uz"],"Uzbek")
+                ws.send_json({"type":"audio","data":"AAAA"})  # Ignored: no conversation yet.
+                ws.send_json({"type":"start"})
+                self.assertEqual(ws.receive_json()["type"],"live")
+                ws.send_json({"type":"mode","mode":"translate","languages":["en","uz"]})
                 ws.send_json({"type":"frame","data":"AAAA"})
                 ws.send_json({"type":"audio","data":"AAAA"})
                 ws.send_json({"type":"audio_end"})
@@ -72,7 +90,37 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(ws.receive_json()["data"]["outputTranscription"]["text"],"Hello")
         self.assertEqual(fake.sent[0]["setup"]["model"], "models/gemini-live-1")
         self.assertFalse(fake.sent[0]["setup"]["realtimeInputConfig"]["automaticActivityDetection"]["disabled"])
-        self.assertEqual(len(fake.sent),5)
+        self.assertIn("contextUpdate", fake.sent[1])
+        self.assertEqual(len(fake.sent),6)
+
+    @patch.dict(os.environ, {"GEMINI_API_KEY":"fake-key","EDITH_ACCESS_CODE":CODE})
+    def test_ai_connects_only_on_demand(self):
+        opened = []
+        def fake_connect(*_args, **_kwargs):
+            opened.append(FakeGemini())
+            return opened[-1]
+        with patch.object(server,"connect",side_effect=fake_connect):
+            with TestClient(server.app) as client, client.websocket_connect("/live",headers=ORIGIN) as ws:
+                ws.send_json({"code":CODE})
+                self.assertEqual(ws.receive_json()["type"],"ready")
+                self.assertEqual(opened, [])
+                for count in (1, 2):
+                    ws.send_json({"type":"start"})
+                    self.assertEqual(ws.receive_json()["type"],"live")
+                    self.assertEqual(len(opened), count)
+                    ws.send_json({"type":"text","data":"Hello"})
+                    self.assertEqual(ws.receive_json()["type"],"content")
+                    ws.send_json({"type":"stop"})
+                    ws.send_json({"type":"audio","data":"AAAA"})  # Late media never reaches Gemini.
+                # Gemini failing ends the conversation but keeps the phone connected.
+                ws.send_json({"type":"start"})
+                self.assertEqual(ws.receive_json()["type"],"live")
+                opened[2].queue.put_nowait("not json")
+                ws.send_json({"type":"text","data":"Hello"})
+                self.assertEqual([ws.receive_json()["type"] for _ in range(2)],["error","ended"])
+                ws.send_json({"type":"start"})
+                self.assertEqual(ws.receive_json()["type"],"live")
+        self.assertEqual([len(fake.sent) for fake in opened[:2]], [2, 2])
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,15 +2,25 @@
 
 A private browser-based voice and vision assistant. Your iPhone connects to a small Python server, which bridges the session to Google's Gemini Live API. The phone can be replaced with a different client later.
 
-## What's new in v0.3 — local wake phrase
+## Translator mode
 
-1. Connect EDITH, select **Hey EDITH**, and tap **Train on this phone**.
-2. Say “Hey EDITH” once and wait for the sample accepted message. Repeat until all three are accepted. Use your normal voice, not an exaggerated pronunciation.
-3. Tap **Start wake standby**. Say “Hey EDITH”, pause, then wait for the activation tone and **Ask now** status.
-4. Ask one question. After the reply finishes, EDITH automatically returns to local standby. Tap **Stop wake mode** when finished.
-5. To use live vision in wake mode, activate EDITH first and then enable the camera. Returning to standby switches the camera off.
+1. Connect EDITH, turn the microphone off, and select **Translator**.
+2. Choose the two languages. EDITH translates in both directions, so either person can speak.
+3. Use **Tap to talk** or **Hands-free**, or type text. Let each translation finish before the next person speaks.
+4. Select **Assistant** to return to normal conversation.
 
-Standby and training do not transmit microphone audio or camera frames. The Gemini websocket is already open and subject to the ten-minute session cap (and provider limits). Voice feature templates (not raw recordings) are saved in local browser storage if available. **Forget phrase** deletes the saved templates. A new temporary tunnel hostname will need fresh enrollment because browsers isolate storage by origin.
+The language pair is remembered on this browser. The camera and **Hey EDITH** are unavailable in Translator mode. Switching modes updates the open Gemini session, which requires `gemini-live-1` (the default) or `gemini-4-live`. Translations can be wrong; do not rely on them for medical, legal or safety decisions.
+
+## What's new in v0.3 — "Hey EDITH" conversations
+
+1. Connect EDITH, select **Hey EDITH**, and tap **Train on this phone**. Allow the microphone and camera.
+2. Say “Hey EDITH” in your normal voice and pause for a second. Repeat until three matching samples are collected; a bad take is ignored. EDITH then starts waiting. Next time, tap **Wait for “Hey EDITH”**.
+3. Say “Hey EDITH”. After the rising tone, the camera turns on and the AI connects. Talk freely, with as many questions as you like.
+4. Say “got it” or “thank you” to finish. The camera and AI switch off and EDITH waits again. “Thanks”, “that's all”, “bye”, “rahmat” and “спасибо” also work, as does **End conversation**. The phrase must be the whole sentence, so “how do I say thank you?” does not end it.
+
+A conversation also ends after two quiet minutes, or at the ten-minute session cap. Each conversation is a new AI session and does not remember the previous one. The ending phrase is read from Gemini's transcript, so it can be missed or misheard.
+
+While waiting and training, audio is processed on the phone, the camera is off, and there is no Gemini session. Voice feature templates (not raw recordings) are saved in local browser storage if available. **Forget phrase** deletes the saved templates. A new temporary tunnel hostname will need fresh enrollment because browsers isolate storage by origin.
 
 The detector is a small speaker-dependent DSP prototype: energy segmentation, mel-frequency cepstral coefficients, and Dynamic Time Warping against three enrollment examples. It is not a pretrained speech model or an identity authentication system. It may miss real utterances or falsely activate, especially in noise or if another person speaks similarly. Test with your voice before relying on it. Train in a quiet place and pause between the wake phrase and your request. Screen/app must remain in foreground; a native app with a trained keyword model is a later upgrade. Use tap-to-talk if wake detection fails.
 
@@ -69,6 +79,8 @@ If microphone audio doesn't play, tap to speak to unlock audio playback and chec
 node tests/test_pcm.cjs
 node tests/test_voice_policy.mjs
 node tests/test_wake_word.mjs
+node tests/test_translation.mjs
+node tests/test_conversation.mjs
 ```
 
 The tests use a fake Gemini connection and check routing, authorization, message mapping, bidirectional bridging, PCM conversion, microphone echo-guard policy, synthetic wake detection and standby routing. Actual Gemini responses, latency and iPhone Safari hardware behavior must be tested with your own API key and phone. Native tool calling, web search, persistent memory, hands-free background operation, production-grade wake-word recognition, full-duplex barge-in and Home Assistant control are not included in v0.3.
