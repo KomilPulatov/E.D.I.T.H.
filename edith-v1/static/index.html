@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101a21">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>EDITH</title>
+<link rel="manifest" href="/static/manifest.json">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+  <header><div class="brand"><span class="mark">E</span><div><h1>EDITH</h1><small>Personal assistant</small></div></div><span id="status" class="status" role="status">Offline</span></header>
+  <section id="login" class="panel"><h2>Start a session</h2><p>Enter the private access code shown in your computer's EDITH terminal.</p><form id="connectForm"><label for="access">Access code</label><input id="access" name="access" type="password" autocomplete="off" required><button class="primary" type="submit" id="connect">Connect to EDITH</button></form></section>
+  <section id="session" hidden>
+    <div class="viewer">
+      <video id="camera" playsinline muted autoplay hidden></video>
+      <div id="placeholder" class="placeholder"><div class="orb"><span></span></div><p>Camera is off</p></div>
+      <div class="viewer-top"><span id="vision" class="tag">VISION OFF</span><span id="sessionTime" class="tag">10:00</span></div>
+      <div class="viewer-bottom"><button id="cameraButton" class="secondary">Enable camera</button><button id="disconnect" class="secondary">End session</button></div>
+    </div>
+    <section class="conversation"><div class="section-title"><h2>Conversation</h2><button id="clear" class="quiet">Clear</button></div><div id="messages" aria-live="polite" class="messages"><p class="empty">Ask EDITH about anything around you.</p></div></section>
+    <div class="controls">
+      <button id="talk" class="talk" aria-pressed="false"><span class="mic" aria-hidden="true">◉</span><span id="talkLabel">Tap to speak</span></button>
+      <form id="textForm" class="text-form"><input id="question" aria-label="Your question" placeholder="Or type a question" maxlength="2000" autocomplete="off"><button type="submit">Send</button></form>
+    </div>
+    <p class="privacy">Only enabled camera and microphone inputs are sent to Gemini. The app does not save recordings or transcripts.</p>
+  </section>
+  <p id="notice" role="alert"></p>
+</main>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
