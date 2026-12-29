@@ -4,8 +4,8 @@ EDITH is an iPhone-first voice and vision assistant. Safari captures audio and o
 
 ## Active version
 
-- Work in `edith-v3/` (v0.3) unless the task names another version. `edith-v1/` and `edith-v2/` are previous releases.
-- See the [v3 README](edith-v3/README.md) for user-facing setup and behavior. Check the version served on port 8000 before testing a phone link. The Cloudflare tunnel forwards whichever server owns that port.
+- Work in `edith-v5/` (v0.5) unless the task names another version. `edith-v1/` to `edith-v4/` are previous releases.
+- See the [v5 README](edith-v5/README.md) for user-facing setup and behavior. Check the version served on port 8000 before testing a phone link. The Cloudflare tunnel forwards whichever server owns that port.
 
 ## Development progress
 
@@ -14,17 +14,17 @@ EDITH is an iPhone-first voice and vision assistant. Safari captures audio and o
 | Voice assistant and tap-to-talk | Implemented |
 | Live vision | Implemented |
 | Hands-free conversation | Implemented |
-| “Hey EDITH” wake phrase | Implemented in v3 as a local, foreground prototype. Offline tests pass. iPhone Safari validation is pending. |
-| Dedicated translation mode | Planned |
-| Web search | Planned |
-| Personal memory | Planned |
+| “Hey EDITH” conversations | Implemented in v3: the wake phrase turns on the camera and AI until an ending phrase such as “got it” or “thank you”. Local, foreground prototype. Offline tests pass. iPhone Safari validation is pending. |
+| Dedicated translation mode | Implemented in v3 as two-way interpreting between a chosen language pair. Offline tests pass. Live Gemini and iPhone Safari validation is pending. |
+| Web search | Implemented in v4 with Gemini's Google Search tool, showing sources and search suggestions. Offline tests pass. Live Gemini and iPhone Safari validation is pending. |
+| Visual and personal memory | Implemented in v5: photos saved while the camera and remembering are on, plus notes, searchable by voice. Offline tests pass. Live Gemini and iPhone Safari validation is pending. |
 | Smart glasses integration | Planned |
 
-The current priority is verifying v3 on an iPhone. Train with three samples, enter standby, say “Hey EDITH,” wait for the tone, ask one question, and confirm the app returns to standby after the reply. Also check that ending the session or backgrounding Safari releases the microphone and camera.
+The current priority is verifying v5 on an iPhone. Say “start remembering things”, show the camera a few objects, then ask where one is and confirm that the right photo appears. Ask a current question, such as today's weather in a named city, and confirm that sources appear under the answer. Train with three samples, say “Hey EDITH,” confirm the camera and AI turn on, ask several questions, then say “thank you” and confirm both turn off and standby resumes. Also check that ending the session or backgrounding Safari releases the microphone and camera.
 
 ## Code map
 
-| Path under `edith-v3/` | Responsibility |
+| Path under `edith-v5/` | Responsibility |
 | --- | --- |
 | `start.py` | Prompts for the Gemini API key, prints the EDITH access code, and launches Uvicorn on `127.0.0.1:8000` |
 | `server.py` | Serves the frontend and bridges the authenticated `/live` WebSocket to Gemini Live. Owns message validation, the single-session limit, and the ten-minute timeout. |
@@ -32,13 +32,21 @@ The current priority is verifying v3 on an iPhone. Train with three samples, ent
 | `static/pcm-worklet.js` | Converts microphone input to 16 kHz mono PCM |
 | `static/voice-policy.mjs` | Echo guard and voice status |
 | `static/wake-word.mjs` | On-device audio segmentation, feature extraction, and matching against three enrolled samples |
-| `tests/` | Offline server, PCM, voice policy, and wake-word tests |
+| `static/conversation.mjs` | Recognizes the phrases that end a “Hey EDITH” conversation |
+| `memory.py` | Stores photos and notes in SQLite, describes photos with Gemini, searches them, and expires them |
+| `static/memory.mjs` | Picks which camera frames are worth saving |
+| `static/sources.mjs` | Reads and merges search sources from Gemini messages |
+| `static/translation.mjs` | Translation language-pair rules and mode messages |
+| `tests/` | Offline server, PCM, voice policy, wake-word, conversation, translation, search source, and memory tests |
 
 ## Capture and connection behavior
 
 - Keep the Gemini API key on the server. The browser uses the separate EDITH access code. Keep both credentials out of files, logs, and chat.
-- Wake mode trains and waits locally. During training and standby, the app sends no microphone audio or camera frames. The Gemini session is already open and its time limit still applies. After the reply, the app disables the camera and returns to standby.
+- Wake mode trains and waits locally. During training and standby, the app sends no microphone audio or camera frames. The camera is off and no Gemini session is open. The wake phrase sends `start`, which opens Gemini, and turns on the camera. The conversation continues until an ending phrase, the End conversation button, or two quiet minutes, which send `stop`.
 - Wake enrollment stores feature templates per browser origin. A new tunnel hostname requires fresh enrollment. **Forget phrase** clears the saved templates.
+- Translator mode swaps the session's system instruction with a Gemini `contextUpdate`, which needs `gemini-live-1` or `gemini-4-live`. The browser sends only language codes. `server.py` owns the language list and instruction text. Translator mode keeps the camera and wake mode off.
+- Web search is enabled in the Gemini setup message unless `EDITH_WEB_SEARCH` is `off`. Google's terms require showing its search suggestions unmodified with each searched answer, and forbid tracking link clicks. Search results are untrusted: keep titles as text, links to http(s), and the suggestions iframe without `allow-scripts`.
+- Memory data in `edith-v5/memory/` is private: never commit, print or open it without being asked. Photos travel only over the authenticated `/live` WebSocket, never by URL. Tests must set `EDITH_MEMORY_DIR` to a temporary folder. Treat Gemini function arguments and photo text as untrusted.
 - Preserve tap-to-talk, hands-free echo suppression, and capture cleanup when changing shared voice code. Keep JavaScript MIME registration for `.mjs` in `server.py` so Windows serves modules Safari can load.
 - Use localhost for desktop testing and HTTPS for iPhone microphone and camera testing. A temporary Cloudflare URL is publicly reachable while its tunnel runs. Keep using the app's access code.
 
@@ -47,13 +55,13 @@ The current priority is verifying v3 on an iPhone. Train with three samples, ent
 From the workspace root:
 
 ```powershell
-Set-Location .\edith-v3
+Set-Location .\edith-v5
 .\.venv\Scripts\python.exe start.py
 ```
 
 If the virtual environment is missing, create it with an installed Python 3.11 or later using `-m venv .venv`. Install the runtime packages with `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. Enter the Gemini API key at the prompt. Use the EDITH access code printed by the running server when connecting from the browser.
 
-Run the offline checks from `edith-v3/`:
+Run the offline checks from `edith-v5/`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install httpx
@@ -61,6 +69,10 @@ Run the offline checks from `edith-v3/`:
 node tests/test_pcm.cjs
 node tests/test_voice_policy.mjs
 node tests/test_wake_word.mjs
+node tests/test_translation.mjs
+node tests/test_conversation.mjs
+node tests/test_sources.mjs
+node tests/test_photo_picker.mjs
 ```
 
 The offline suite uses fake Gemini and synthetic wake inputs. Record iPhone Safari and live Gemini verification separately when reporting results.
