@@ -1,0 +1,40 @@
+name: EDITH
+options:
+  bundleIdPrefix: app.edith
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    MARKETING_VERSION: "0.8"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  EDITH:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Web
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.edith.glasses
+        GENERATE_INFOPLIST_FILE: false
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: EDITH
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [bluetooth-central]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+        NSBluetoothAlwaysUsageDescription: EDITH controls your glasses over Bluetooth.
+        NSLocalNetworkUsageDescription: EDITH receives live video from your glasses over their Wi-Fi.
+        NSMicrophoneUsageDescription: Lie check listens to the answers it checks.

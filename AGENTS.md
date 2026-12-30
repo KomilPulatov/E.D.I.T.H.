@@ -25,6 +25,8 @@ The current priority is verifying v6 on an iPhone. In Lie check, use the front c
 
 `edith-v7/` is a copy of v6 that adds CY05 glasses as the Lie check camera (`glasses.py`, `start.py --glasses`). Its parts were checked on real glasses, but the whole flow was not. Glasses video stays in the PC's memory: never save it or send it on. Its `memory/` and `lie-tests/` are private like v6's.
 
+`edith-v8/` is a native iPhone app for Lie check with the glasses, without a PC. Its README has the code map. The user builds and runs it in Xcode on a Mac; Swift cannot be compiled on the Windows PC, so say so when reporting. Here the Gemini key is kept in the iPhone's Keychain, entered by the user: never put it in code, logs or the page. Glasses video stays on the iPhone. `Web/deception.mjs` and `Web/truth.mjs` must keep scoring like v7. Saved tests are private.
+
 ## Code map
 
 | Path under `edith-v6/` | Responsibility |

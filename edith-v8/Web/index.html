@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>EDITH</title>
+<link rel="stylesheet" href="/style.css">
+<style>#view{width:100%;height:100%;object-fit:contain;display:block}#view[hidden],#placeholder[hidden],#wifi[hidden]{display:none}.setup{margin-top:16px;background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:16px}.setup p{font-size:14px;line-height:1.45;margin:8px 0}.setup b{user-select:all;-webkit-user-select:all}.choice{display:flex;gap:10px;align-items:center;min-height:36px;font-size:15px}.choice input{width:20px;height:20px;margin:0;flex:none}#notice{min-height:20px;margin:12px 0}</style>
+</head>
+<body>
+<main>
+  <header><div class="brand"><span class="mark">E</span><div><h1>EDITH</h1><small>Lie check with glasses · v0.8</small></div></div><span id="status" class="status" role="status">Offline</span></header>
+  <p id="notice" role="alert"></p>
+  <div class="viewer">
+    <canvas id="view" hidden></canvas>
+    <div id="placeholder" class="placeholder"><div class="orb"><span></span></div><p>Glasses are not connected</p></div>
+    <div class="viewer-top"><span id="vision" class="tag">VISION OFF</span></div>
+    <div id="lieVerdict" class="lie-verdict" role="status" hidden></div>
+  </div>
+  <section id="keyPanel" class="setup" hidden><h2>Gemini key</h2><p>Paste your Gemini API key once. It is kept in this iPhone's Keychain and sent only to Google.</p>
+    <form id="keyForm"><input id="key" type="password" autocomplete="off" autocapitalize="off" aria-label="Gemini API key" required><button class="primary" type="submit">Save key</button></form></section>
+  <section class="setup"><h2>Glasses</h2><p id="glassesState" role="status"></p>
+    <div id="wifi"><p>Network: <b id="wifiName"></b><br>Password: <b id="wifiPassword"></b></p><p>Keep mobile data on. Gemini needs it while you are on the glasses' Wi-Fi.</p></div>
+    <button id="connect" class="mode-option" type="button">Connect glasses</button></section>
+  <section class="lie-panel">
+    <div class="section-title"><h2>Lie check</h2></div>
+    <p id="lieState" role="status">Tell the person what this does and get their OK first. Stand close and look at their face. EDITH first learns how they normally talk, from about 60 words of easy answers in English, Russian or Uzbek.</p>
+    <label class="choice"><input id="micPhone" type="radio" name="mic" checked> iPhone microphone</label>
+    <label class="choice"><input id="micGlasses" type="radio" name="mic"> Glasses microphone (pair them in Bluetooth settings first)</label>
+    <small id="micName"></small>
+    <div class="lie-save"><label><input id="saveTest" type="checkbox"> Save this test</label>
+      <p>Keeps each answer's audio, words and measurements on this iPhone, so EDITH can be checked and improved. No video. Get the person's OK to be recorded first, then mark each answer as true or a lie.</p>
+      <div class="section-title"><small id="savedState" role="status"></small><button id="clearTests" class="quiet" type="button">Delete all</button></div></div>
+    <div id="lieLive" class="lie-live"></div>
+    <div id="lieResults" aria-live="polite"></div>
+    <p class="lie-warning">Often wrong. Systems like this are right about 57–59% of the time on new people, and guessing gets 50%. Nerves, stress or a hard question look the same as a lie. Never accuse or decide anything from it.</p>
+  </section>
+  <div class="controls"><button id="talk" class="primary" type="button"><span id="talkLabel">Start lie check</span></button>
+    <p><small>Video stays on this iPhone. Each answer's audio goes to Gemini to rate its words.</small></p><button id="deleteKey" class="quiet" type="button" hidden>Delete Gemini key</button></div>
+</main>
+<script type="module" src="/app.mjs"></script>
+</body>
+</html>
