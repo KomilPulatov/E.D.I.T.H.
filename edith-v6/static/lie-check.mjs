@@ -1,5 +1,5 @@
 // Runs a lie check: face tracking and pitch on this phone, words rated by the server, results on screen.
-import {CUES, AnswerTracker, Baseline, Loudness, MAX_ANSWER_MS, MAX_BASELINE_CHUNK_MS, MIN_ANSWER_MS, Measurements, MIN_WORDS, MouthMotion, judge, pitch, readFace} from "./deception.mjs?v=12";
+import {CUES, AnswerTracker, BASELINE_MS, Baseline, Loudness, MAX_ANSWER_MS, MAX_BASELINE_CHUNK_MS, MIN_ANSWER_MS, Measurements, MIN_WORDS, MouthMotion, judge, pitch, readFace} from "./deception.mjs?v=13";
 const FRAME_MS = 60;
 const VERDICT = {lie: "LEANS LIE", truth: "LEANS TRUTH", unclear: "UNCLEAR", unknown: "NOT ENOUGH TO TELL"};
 let tracker;
@@ -12,10 +12,10 @@ export async function loadFaceTracker() {
   return tracker;
 }
 export function createLieCheck({$, video, send, encode}) {
-  let running = false, baseline, tracking, mouth, loudness, now, frames, last, answer, answers, nextId, face, faceAt, problem, lastFrame, lastVideo, shownAt;
+  let running = false, baseline, tracking, mouth, loudness, now, frames, last, answer, answers, nextId, face, faceAt, problem, lastFrame, lastVideo, shownAt, heardAt;
   function start() {
     baseline = new Baseline(); tracking = new AnswerTracker(); mouth = new MouthMotion(); loudness = new Loudness();
-    now = 0; frames = []; last = null; answer = null; answers = new Map(); nextId = 1; face = null; faceAt = -Infinity; problem = "none"; lastFrame = 0; lastVideo = -1; shownAt = 0;
+    now = 0; frames = []; last = null; answer = null; answers = new Map(); nextId = 1; face = null; faceAt = -Infinity; problem = "none"; lastFrame = 0; lastVideo = -1; shownAt = 0; heardAt = -Infinity;
     running = true; $("lieResults").replaceChildren(); send({type: "truth_reset"}); show(); requestAnimationFrame(look);
   }
   function stop() {
@@ -43,10 +43,11 @@ export function createLieCheck({$, video, send, encode}) {
     now += 20;
     const pcm = new Int16Array(buffer), samples = Float32Array.from(pcm, v => v / 32768);
     const loud = loudness.push(samples), clock = performance.now();
+    if (loud) heardAt = clock;
     if (answer && loud && last) { const both = new Float32Array(640); both.set(last); both.set(samples, 320); answer.addPitch(pitch(both)); }
     last = samples; frames.push(pcm);
     if (frames.length === 10) flush();
-    const event = tracking.push(now, loud && clock - faceAt < 500 && mouth.moving(clock), baseline.ready ? MAX_ANSWER_MS : MAX_BASELINE_CHUNK_MS);
+    const event = tracking.push(now, loud && clock - faceAt < 1000 && mouth.moving(clock), baseline.ready ? MAX_ANSWER_MS : MAX_BASELINE_CHUNK_MS);
     if (event?.type === "start") answer = new Measurements();
     else if (event) { flush(); if (!event.short) finish(answer.result(), event); answer = null; }
   }
@@ -90,14 +91,23 @@ export function createLieCheck({$, video, send, encode}) {
     if (item.question) e.append(line("p", "Ask next: " + item.question));
     if (note) e.append(line("small", note));
   }
+  // Speech counted so far, including what they are saying right now.
+  function percent() { return Math.min(99, Math.floor(100 * (baseline.ms + (tracking.active ? tracking.last - tracking.started : 0)) / BASELINE_MS)); }
+  // Shows why nothing is being counted: no sound, or no visible mouth movement.
+  function signals(clock) {
+    const heard = clock - heardAt < 700, level = Math.round(20 * Math.log10((loudness.rms || 0) + 1e-5));
+    return [["Sound", now ? (heard ? "✓ heard" : "too quiet") + " (" + level + " dB)" : "no microphone audio"], ["Mouth", mouth.moving(clock) ? "✓ moving" : "still"], ["Speech counted", (tracking.active ? "✓ yes" : "no")]].map(([name, value]) => {
+      const row = document.createElement("div"); row.append(line("span", name), line("span", value)); return row;
+    });
+  }
   function show() {
-    const view = $("lieVerdict"), visible = performance.now() - faceAt < 700;
+    const clock = performance.now(), view = $("lieVerdict"), visible = clock - faceAt < 1000;
     $("lieState").textContent = !visible ? {far: "Face too small. Move closer.", turned: "Face turned away. Film them from the front.", none: "No face found. Point the camera at their face."}[problem || "none"]
-      : !baseline.ready ? "Baseline " + Math.round(baseline.progress * 100) + "%. Ask easy questions they have no reason to lie about, such as their morning or their job."
+      : !baseline.ready ? "Baseline " + percent() + "%. It grows while they talk. Ask easy questions they have no reason to lie about, such as their morning or their job."
       : answer ? "Listening to their answer…" : "Ready. Ask your question. Each answer is checked when they stop talking.";
     view.hidden = false; view.dataset.lean = "";
-    view.textContent = !visible ? "NO FACE" : !baseline.ready ? "BASELINE " + Math.round(baseline.progress * 100) + "%" : answer ? "LISTENING" : "READY";
-    if (!baseline.ready || !answer) { $("lieLive").replaceChildren(); return; }
+    view.textContent = !visible ? "NO FACE" : !baseline.ready ? "BASELINE " + percent() + "%" : answer ? "LISTENING" : "READY";
+    if (!baseline.ready || !answer) { $("lieLive").replaceChildren(...signals(clock)); return; }
     // Live readings while they speak. The verdict waits for the whole answer and its words.
     const features = answer.result();
     $("lieLive").replaceChildren(...Object.keys(CUES).filter(key => CUES[key].group !== "words").map(key => {

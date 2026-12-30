@@ -4,7 +4,7 @@ import { DEFAULT_PAIR, choosePair, modeMessage, validPair } from "./translation.
 import { isEndingPhrase } from "./conversation.mjs?v=8";
 import { mergeGrounding, readGrounding } from "./sources.mjs?v=10";
 import { PhotoPicker, SIZE, brightness } from "./memory.mjs?v=11";
-import { createLieCheck, loadFaceTracker } from "./lie-check.mjs?v=12";
+import { createLieCheck, loadFaceTracker } from "./lie-check.mjs?v=13";
 const $ = id => document.getElementById(id);
 let ws, audio, worklet, micStream, micSource, silentGain, cameraStream, frameTimer, timer;
 let connected = false, listening = false, startingMic = false, cameraStarting = false;
@@ -413,7 +413,7 @@ async function startMicrophone(intent){
   let stream;
   try {
     await audio.resume();
-    stream = await navigator.mediaDevices.getUserMedia({audio:intent==="truth" ? {channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false} : {channelCount:1,echoCancellation:true,noiseSuppression:true},video:false});
+    stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true},video:false});
     if (g !== generation || !connected) { stream.getTracks().forEach(t=>t.stop()); return; }
     micStream = stream;
     if (intent === "enroll" || intent === "standby") await primeCamera();

@@ -75,10 +75,10 @@ export class AnswerTracker {
 }
 export class MouthMotion {
   constructor() { this.seen = []; }
-  push(now, jaw) { this.seen.push([now, jaw]); this.seen = this.seen.filter(([t]) => now - t <= 700); }
+  push(now, jaw) { this.seen.push([now, jaw]); this.seen = this.seen.filter(([t]) => now - t <= 1000); }
   moving(now) {
-    const jaws = this.seen.filter(([t]) => now - t <= 700).map(([, jaw]) => jaw);
-    return jaws.length >= 4 && Math.max(...jaws) - Math.min(...jaws) > .05;
+    const jaws = this.seen.filter(([t]) => now - t <= 1000).map(([, jaw]) => jaw);
+    return jaws.length >= 3 && Math.max(...jaws) - Math.min(...jaws) > .03; // Works down to 3 camera frames a second.
   }
 }
 // Speech is well above the quietest sound of the last few seconds.
@@ -88,7 +88,8 @@ export class Loudness {
     let sum = 0; for (const s of samples) sum += s * s;
     const rms = Math.sqrt(sum / samples.length);
     this.noise = rms < this.noise ? this.noise * .9 + rms * .1 : Math.min(.05, this.noise * 1.002);
-    return rms > Math.max(.004, this.noise * 2.5);
+    this.rms = rms;
+    return rms > Math.max(.0008, this.noise * 2.5); // An iPhone at arm's length can be very quiet.
   }
 }
 // Fundamental frequency of 40 ms of 16 kHz audio in Hz, or 0 when unvoiced.
@@ -98,7 +99,7 @@ export function pitch(samples) {
   const LOW = 20, HIGH = 114, size = n - HIGH - 1; // 8 kHz lags for 400 to 70 Hz
   if (size < 100) return 0;
   let e0 = 0; for (let i = 0; i < size; i++) e0 += x[i] * x[i];
-  if (e0 / size < 1e-6) return 0;
+  if (e0 / size < 1e-7) return 0;
   const r = new Float32Array(HIGH + 2); let best = 0;
   for (let lag = LOW - 1; lag <= HIGH + 1; lag++) {
     let dot = 0, e1 = 0;

@@ -30,6 +30,9 @@ events=run(new AnswerTracker(),[[true,9000]],8000);assert.ok(events[1].span>=800
 const still=new MouthMotion(),talking=new MouthMotion();for(let i=0;i<10;i++){still.push(i*60,.1);talking.push(i*60,i%4<2?.05:.25);}
 assert.equal(still.moving(600),false);assert.equal(talking.moving(600),true);assert.equal(talking.moving(5000),false);
 const loud=new Loudness();for(let i=0;i<200;i++)assert.equal(loud.push(new Float32Array(320).fill(.002)),false);assert.equal(loud.push(new Float32Array(320).fill(.05)),true);
+// A distant iPhone is quiet, and a busy phone tracks few frames. Both must still count.
+const quiet=new Loudness();for(let i=0;i<200;i++)assert.equal(quiet.push(new Float32Array(320).fill(.0003)),false);assert.equal(quiet.push(new Float32Array(320).fill(.0015)),true);
+const slow=new MouthMotion();for(let i=0;i<8;i++)slow.push(i*300,i%2?.05:.1);assert.equal(slow.moving(2100),true);
 // Measurements: blinks are counted once each, and too little data gives nothing.
 const m=new Measurements();for(let i=0;i<100;i++)m.addFace(i*60,{chin:.2,lips:.1,gaze:0,smile:0,blink:i%25<3?.9:.1});
 assert.ok(Math.abs(m.result().blink-4/(99*60/60000))<.01);assert.equal(m.result().pitch,undefined);assert.deepEqual(new Measurements().result(),{});
