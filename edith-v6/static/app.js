@@ -4,7 +4,7 @@ import { DEFAULT_PAIR, choosePair, modeMessage, validPair } from "./translation.
 import { isEndingPhrase } from "./conversation.mjs?v=8";
 import { mergeGrounding, readGrounding } from "./sources.mjs?v=10";
 import { PhotoPicker, SIZE, brightness } from "./memory.mjs?v=11";
-import { createLieCheck, loadFaceTracker } from "./lie-check.mjs?v=13";
+import { createLieCheck, loadFaceTracker } from "./lie-check.mjs?v=16";
 const $ = id => document.getElementById(id);
 let ws, audio, worklet, micStream, micSource, silentGain, cameraStream, frameTimer, timer;
 let connected = false, listening = false, startingMic = false, cameraStarting = false;
@@ -25,6 +25,7 @@ let nextPlay = 0, playing = new Set(), userLine, assistantLine, frameLast = 0;
 let remembering = false, memoryOldest = null, wakeLock = null;
 const picker = new PhotoPicker();
 let frontCamera = false;
+let savedTests = null;
 const lies = createLieCheck({$, video: $("camera"), send, encode});
 // Search sources belong to an answer, but can arrive before its text or after its turn ends.
 let answeredLine, waitingGrounding = null;
@@ -57,7 +58,7 @@ function refreshMode() {
   $("assistantPurpose").setAttribute("aria-pressed", String(purpose === "assistant"));
   $("truthPurpose").setAttribute("aria-pressed", String(checking)); $("truthPurpose").disabled = locked;
   $("liePanel").hidden = !checking; $("voiceModes").hidden = $("textForm").hidden = checking;
-  $("remember").disabled = checking; $("flipCamera").disabled = cameraStarting; $("flipCamera").textContent = frontCamera ? "Use back camera" : "Use front camera";
+  $("remember").disabled = checking; $("saveTest").disabled = locked; $("clearTests").disabled = locked || !savedTests?.answers; $("flipCamera").disabled = cameraStarting; $("flipCamera").textContent = frontCamera ? "Use back camera" : "Use front camera";
   $("translatePurpose").setAttribute("aria-pressed", String(translating));
   $("assistantPurpose").disabled = $("translatePurpose").disabled = $("languageA").disabled = $("languageB").disabled = locked;
   $("translateSetup").hidden = !translating;
@@ -85,7 +86,7 @@ function refreshMode() {
   $("rememberState").textContent = !remembering ? "Remembering is off. No photos are saved." : cameraStream ? "Saving photos of what the camera sees." : "Remembering is on. Photos are saved while the camera is on.";
   if (cameraStream) $("vision").textContent = remembering ? (aiLive ? "● SAVING PHOTOS" : "● SAVING PHOTOS · AI OFF") : "LIVE VISION · 1 FPS";
   $("vision").dataset.saving = String(Boolean(remembering && cameraStream && !checking));
-  if (checking && cameraStream) $("vision").textContent = "FACE TRACKING · ON PHONE";
+  if (checking && cameraStream) $("vision").textContent = lies.saving ? "● SAVING TEST" : "FACE TRACKING · ON PHONE";
   refreshVoice();
 }
 function setVoiceMode(mode) {
@@ -110,7 +111,7 @@ function applyPurpose(next, pair = languagePair) {
     stopCamera(); stopAI(); voiceMode = "manual";
     $("lieState").textContent = "Tell the person what this does and get their OK first. Film their face from the front in good light, then tap Start. It learns their normal from about 30 seconds of easy questions.";
   } else if (wasChecking) { stopCamera(); startAI(); }
-  if (wasChecking) { frontCamera = false; $("lieResults").replaceChildren(); }
+  if (wasChecking) { frontCamera = false; lies.clear(); }
   notice(""); refreshMode();
 }
 function loadLanguages(list) {
@@ -374,10 +375,11 @@ $("connectForm").addEventListener("submit", async e => {
       if (ws !== socket) return;
       const msg = JSON.parse(event.data);
       if (msg.type === "ready") {
-        connected = true; $("login").hidden = true; $("session").hidden = false; $("messages").replaceChildren(); userLine = assistantLine = null; loadLanguages(msg.languages); startAI(); refreshMode();
+        connected = true; $("login").hidden = true; $("session").hidden = false; $("messages").replaceChildren(); userLine = assistantLine = null; loadLanguages(msg.languages); $("saveTest").checked = false; onSavedTests(msg.saved); startAI(); refreshMode();
       } else if (msg.type === "live") onLive(msg.limit);
       else if (msg.type === "ended") { if (voiceMode === "wake") endConversation(keepWatching() ? "The AI connection ended. Still saving photos. Say “Hey EDITH” to talk." : $("notice").textContent || "The AI connection ended.", keepWatching()); else if (aiWanted) socket.close(); }
       else if (msg.type === "content") { if (aiLive) onContent(msg.data); }
+      else if (msg.type === "truth_saved") onSavedTests(msg);
       else if (msg.type === "truth_result") lies.onResult(msg);
       else if (msg.type.startsWith("memory_")) onMemory(msg);
       else if (msg.type === "notice" || msg.type === "error") notice(msg.message);
@@ -396,6 +398,13 @@ $("talk").onclick = () => {
   if(voiceMode==="wake" && !validateTemplates(wakeTemplates)){notice("Train the wake phrase first.");return;}
   return startMicrophone(voiceMode==="wake"?"standby":"normal");
 };
+function onSavedTests(saved) {
+  // A server from before this feature sends no counts, so there is nothing to offer.
+  savedTests = saved || null; $("saveTests").hidden = !saved;
+  if (saved) $("savedState").textContent = saved.answers ? "Saved so far: " + saved.answers + (saved.answers === 1 ? " answer, " : " answers, ") + saved.labelled + " marked true or lie." : "Nothing saved yet.";
+  $("clearTests").disabled = listening || !saved?.answers;
+}
+$("clearTests").onclick = () => { if (confirm("Delete every saved lie check, including the audio? This cannot be undone.")) { lies.forgetSaved(); send({type:"truth_clear"}); } };
 async function startLieCheck() {
   const g = generation; startingMic = true; refreshMode(); notice("Loading face tracking…");
   try {
@@ -405,7 +414,7 @@ async function startLieCheck() {
   if (g !== generation || purpose !== "truth") return;
   notice(""); await startCamera(); if (!cameraStream || g !== generation) return;
   await startMicrophone("truth"); if (g !== generation) return;
-  if (listening) lies.start(); else { stopCamera(); refreshMode(); }
+  if (listening) { lies.start(!$("saveTests").hidden && $("saveTest").checked); refreshMode(); } else { stopCamera(); refreshMode(); }
 }
 async function startMicrophone(intent){
   if(!connected||startingMic||listening)return;

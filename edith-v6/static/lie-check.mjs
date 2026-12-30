@@ -1,5 +1,5 @@
 // Runs a lie check: face tracking and pitch on this phone, words rated by the server, results on screen.
-import {CUES, AnswerTracker, BASELINE_MS, Baseline, Loudness, MAX_ANSWER_MS, MAX_BASELINE_CHUNK_MS, MIN_ANSWER_MS, Measurements, MIN_WORDS, MouthMotion, judge, pitch, readFace} from "./deception.mjs?v=13";
+import {CUES, AnswerTracker, BASELINE_MS, Baseline, Loudness, MAX_ANSWER_MS, MAX_BASELINE_CHUNK_MS, MIN_ANSWER_MS, Measurements, MIN_WORDS, MouthMotion, averageFace, judge, pitch, readFace} from "./deception.mjs?v=16";
 const FRAME_MS = 60;
 const VERDICT = {lie: "LEANS LIE", truth: "LEANS TRUTH", unclear: "UNCLEAR", unknown: "NOT ENOUGH TO TELL"};
 let tracker;
@@ -12,16 +12,17 @@ export async function loadFaceTracker() {
   return tracker;
 }
 export function createLieCheck({$, video, send, encode}) {
-  let running = false, baseline, tracking, mouth, loudness, now, frames, last, answer, answers, nextId, face, faceAt, problem, lastFrame, lastVideo, shownAt, heardAt;
-  function start() {
+  let running = false, saving = false, baseline, tracking, mouth, loudness, now, frames, last, answer, answers, nextId, face, faceAt, problem, lastFrame, lastVideo, shownAt, heardAt;
+  function start(save = false) {
+    saving = save;
     baseline = new Baseline(); tracking = new AnswerTracker(); mouth = new MouthMotion(); loudness = new Loudness();
     now = 0; frames = []; last = null; answer = null; answers = new Map(); nextId = 1; face = null; faceAt = -Infinity; problem = "none"; lastFrame = 0; lastVideo = -1; shownAt = 0; heardAt = -Infinity;
-    running = true; $("lieResults").replaceChildren(); send({type: "truth_reset"}); show(); requestAnimationFrame(look);
+    running = true; $("lieResults").replaceChildren(); send({type: "truth_reset", save: saving}); show(); requestAnimationFrame(look);
   }
   function stop() {
     // Stopping right after the last answer still checks it.
     const ms = tracking.last - tracking.started;
-    if (answer && baseline.ready && ms >= MIN_ANSWER_MS) { flush(); finish(answer.result(), {ms, span: now - tracking.started}); }
+    if (answer && baseline.ready && ms >= MIN_ANSWER_MS) { flush(); finish(answer, {ms, span: now - tracking.started}); }
     running = false; answer = null; $("lieVerdict").hidden = true; $("lieLive").replaceChildren(); $("lieState").textContent = "Stopped. Start again for a new baseline.";
   }
   function look(time) {
@@ -49,19 +50,19 @@ export function createLieCheck({$, video, send, encode}) {
     if (frames.length === 10) flush();
     const event = tracking.push(now, loud && clock - faceAt < 1000 && mouth.moving(clock), baseline.ready ? MAX_ANSWER_MS : MAX_BASELINE_CHUNK_MS);
     if (event?.type === "start") answer = new Measurements();
-    else if (event) { flush(); if (!event.short) finish(answer.result(), event); answer = null; }
+    else if (event) { flush(); if (!event.short) finish(answer, event); answer = null; }
   }
   function flush() {
     if (!frames.length) return;
     const all = new Int16Array(frames.length * 320); frames.forEach((f, i) => all.set(f, i * 320)); frames = [];
     send({type: "truth_audio", data: encode(all.buffer)});
   }
-  function finish(features, {ms, span}) {
-    const id = nextId++, calm = !baseline.ready;
+  function finish(measured, {ms, span}) {
+    const features = measured.result(), id = nextId++, calm = !baseline.ready;
     if (calm) baseline.add(features, ms);
-    const item = {calm, features}; answers.set(id, item);
+    const item = {id, calm, features, saved: saving}; answers.set(id, item);
     if (!calm) { item.card = card(id); draw(item, "Checking the words…"); }
-    send({type: "truth_answer", id, ms: Math.min(MAX_ANSWER_MS + 2000, Math.round(span + 300))});
+    send({type: "truth_answer", id, ms: Math.min(MAX_ANSWER_MS + 2000, Math.round(span + 300)), ...(saving && {baseline: calm, measured: {ms, cues: {...features}, frames: measured.faces.length, face: averageFace(measured.faces)}})});
     show();
   }
   function onResult(msg) {
@@ -70,6 +71,7 @@ export function createLieCheck({$, video, send, encode}) {
     if (item.calm) { baseline.addValues(words); return; }
     Object.assign(item.features, words); Object.assign(item, {transcript: msg.transcript, contradiction: msg.contradiction, question: msg.question});
     draw(item, msg.error ? "The words could not be checked. This uses face and voice only." : msg.words < MIN_WORDS ? "Too short to judge the words. Face and voice only." : "");
+    if (item.saved) { const r = judge(item.features, baseline); send({type: "truth_score", id: item.id, score: {lean: r.lean, slight: r.slight, total: r.total, z: Object.fromEntries(r.cues.map(c => [c.key, c.z]))}}); }
   }
   function line(tag, text, name) { const e = document.createElement(tag); e.textContent = text; if (name) e.className = name; return e; }
   function card(id) { const e = document.createElement("article"); e.className = "lie-card"; e.dataset.id = id; $("lieResults").prepend(e); return e; }
@@ -77,9 +79,23 @@ export function createLieCheck({$, video, send, encode}) {
     const bar = document.createElement("div"), dot = document.createElement("span"); bar.className = "lie-meter"; bar.setAttribute("aria-hidden", "true");
     dot.style.left = 50 + result.meter * 46 + "%"; bar.append(dot); return bar;
   }
+  // What was really true, tapped by the user. Tapping again removes it.
+  function labels(item) {
+    const row = document.createElement("div"), buttons = [["truth", "It was true"], ["lie", "It was a lie"]].map(([label, text]) => {
+      const b = line("button", text, "mode-option"); b.type = "button"; b.dataset.label = label;
+      b.onclick = () => { const next = item.label === label ? null : label; if (send({type: "truth_label", id: item.id, label: next})) { item.label = next; mark(); } };
+      return b;
+    });
+    const mark = () => { for (const b of buttons) b.setAttribute("aria-pressed", String(item.label === b.dataset.label)); };
+    row.className = "mode-options lie-labels"; mark(); row.append(...buttons); return row;
+  }
+  // Results still on their way are dropped, and nothing more is sent.
+  function clear() { answers = new Map(); $("lieResults").replaceChildren(); }
+  function forgetSaved() { for (const item of answers?.values() || []) item.saved = false; for (const e of document.querySelectorAll(".lie-labels")) e.remove(); }
   function draw(item, note) {
-    const result = judge(item.features, baseline), e = item.card; e.dataset.lean = result.lean;
-    e.replaceChildren(line("strong", VERDICT[result.lean]), meter(result));
+    const result = judge(item.features, baseline), e = item.card, leaning = result.lean === "lie" || result.lean === "truth", slight = leaning && result.slight;
+    e.dataset.lean = slight ? "slight" : result.lean;
+    e.replaceChildren(line("strong", (slight ? "SLIGHTLY " : "") + VERDICT[result.lean]), meter(result));
     if (item.transcript) e.append(line("p", "“" + item.transcript + "”", "lie-quote"));
     const reasons = result.cues.filter(c => Math.abs(c.push) >= .02).slice(0, 4);
     if (reasons.length) {
@@ -89,7 +105,11 @@ export function createLieCheck({$, video, send, encode}) {
     } else if (result.lean !== "unknown") e.append(line("p", "Nothing stood out from their baseline."));
     if (item.contradiction) e.append(line("p", "Conflicts with an earlier answer: " + item.contradiction, "lie-conflict"));
     if (item.question) e.append(line("p", "Ask next: " + item.question));
+    const signed = n => (n < 0 ? "−" : "+") + Math.abs(n).toFixed(2), part = group => result.groups.includes(group) ? signed(result.cues.reduce((sum, c) => sum + (c.group === group ? c.push : 0), 0)) : "none";
+    if (slight) e.append(line("small", "Weak: honest answers often score this too."));
+    e.append(line("small", "Score " + signed(result.total) + " (face " + part("face") + ", voice " + part("voice") + ", words " + part("words") + "). Plus points to lie, minus to truth.", "lie-score"));
     if (note) e.append(line("small", note));
+    if (item.saved) e.append(labels(item));
   }
   // Speech counted so far, including what they are saying right now.
   function percent() { return Math.min(99, Math.floor(100 * (baseline.ms + (tracking.active ? tracking.last - tracking.started : 0)) / BASELINE_MS)); }
@@ -116,5 +136,5 @@ export function createLieCheck({$, video, send, encode}) {
       return row;
     }));
   }
-  return {start, stop, hear, onResult, get running() { return running; }};
+  return {start, stop, hear, onResult, clear, forgetSaved, get saving() { return running && saving; }, get running() { return running; }};
 }

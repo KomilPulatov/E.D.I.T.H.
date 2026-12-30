@@ -4,7 +4,7 @@ A private browser-based voice and vision assistant. Your iPhone connects to a sm
 
 ## What's new in v0.6 — Lie check
 
-Lie check films a person while they talk and says whether each answer **leans lie**, **leans truth** or is **unclear**, with the reasons.
+Lie check films a person while they talk and says whether each answer **leans lie**, **leans truth** or is **unclear**, with the reasons. A weak result says **slightly leans**; honest answers often get that too.
 
 **It is often wrong.** Audio-visual systems reach about 57–59% on people they were not trained on, where guessing gets 50% ([Guo et al.](https://arxiv.org/abs/2405.06995)). EDITH's own accuracy has not been measured. Nerves, stress or a hard question can look the same as a lie. Use it for demos and games, never to accuse someone or decide anything about them.
 
@@ -27,7 +27,8 @@ How it decides: each cue is compared with the same person's baseline and weighte
 - The words weigh most. The halved total and the cut-off for a "lean" are this project's own choices, not published values.
 - It also points out conflicts with the person's earlier answers in the same check, and suggests a question with a checkable detail.
 - Speech counts only while the filmed mouth moves, so your questions are skipped. With several faces in view it may follow the wrong one.
-- **Privacy:** video stays on the phone. Microphone audio goes to this PC, and each answer's audio, which may include a bit of your question, goes to Gemini. The last 40 seconds of audio and the answers' text are held only in RAM. The page is blocked from sending the face library's usage reports to Google.
+- **Saving tests:** turn on **Save this test** before you start to keep each answer's audio, words, measurements and score in `edith-v6/lie-tests/` on this PC. It is off each time you connect. Get the person's OK to be recorded first. Then tap **It was true** or **It was a lie** on each card. `.\.venv\Scripts\python.exe lie_tests.py` prints how often EDITH was right. Under 50 marked answers, that is mostly luck. **Delete all** removes every saved test. Git ignores the folder.
+- **Privacy:** video stays on the phone. Microphone audio goes to this PC, and each answer's audio, which may include a bit of your question, goes to Gemini. Unless you save the test, the last 40 seconds of audio and the answers' text are held only in RAM. The page is blocked from sending the face library's usage reports to Google.
 - **Cost:** one Gemini request per baseline part or answer, using the memory model. Set `EDITH_TRUTH_MODEL` to change it. A connection is limited to 200.
 - `start.py` downloads the face tracker (MediaPipe, 18 MB) once into `static/vendor/` and checks it against pinned hashes.
 - v0.6 starts with an empty memory. To bring yours, stop EDITH and copy `edith-v5/memory/` into `edith-v6/`.

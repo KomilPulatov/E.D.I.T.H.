@@ -21,7 +21,8 @@ export const CUES = {
 };
 // Cues overlap and carry over badly to new people, so their sum is halved. That keeps the assumed accuracy near
 // the 57-59% that audio-visual models reach on people they were not trained on (Guo et al., arXiv 2405.06995).
-const TRUST = .5, MAX_Z = 2, LEAN = .28, LIMIT = .62, ENOUGH = .3;
+// From SLIGHT to LEAN the result is shown as slight: honest answers often land there too.
+const TRUST = .5, MAX_Z = 2, SLIGHT = .1, LEAN = .28, LIMIT = .62, ENOUGH = .3;
 export const BASELINE_CHUNKS = 5, BASELINE_MS = 25000, MIN_WORDS = 8;
 export const MIN_ANSWER_MS = 1000, MAX_ANSWER_MS = 30000, MAX_BASELINE_CHUNK_MS = 6000;
 const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
@@ -51,9 +52,9 @@ export function judge(features, baseline) {
   }
   const evidence = cues.reduce((sum, c) => sum + Math.abs(CUES[c.key].d), 0);
   const total = cues.reduce((sum, c) => sum + c.push, 0);
-  const lean = evidence < ENOUGH ? "unknown" : total >= LEAN ? "lie" : total <= -LEAN ? "truth" : "unclear";
+  const lean = evidence < ENOUGH ? "unknown" : total >= SLIGHT ? "lie" : total <= -SLIGHT ? "truth" : "unclear";
   cues.sort((a, b) => Math.abs(b.push) - Math.abs(a.push));
-  return {lean, meter: evidence < ENOUGH ? 0 : Math.max(-1, Math.min(1, total / LIMIT)), cues, groups: [...new Set(cues.map(c => c.group))]};
+  return {lean, slight: Math.abs(total) < LEAN, total, meter: evidence < ENOUGH ? 0 : Math.max(-1, Math.min(1, total / LIMIT)), cues, groups: [...new Set(cues.map(c => c.group))]};
 }
 
 // Finds when the filmed person speaks: sound while their mouth moves. Someone off camera moves no filmed mouth.
@@ -136,6 +137,12 @@ export class Measurements {
     return out;
   }
 }
+// Averages of every facial movement the tracker knows, saved so later analysis can look for better cues.
+export function averageFace(faces) {
+  const out = {};
+  for (const key of Object.keys(faces[0]?.all || {})) out[key] = Math.round(mean(faces.map(f => f.all[key] || 0)) * 10000) / 10000;
+  return out;
+}
 // Turns one face tracker result into the few values used here, or null if no face is seen well enough.
 export function readFace(result) {
   const points = result?.faceLandmarks?.[0], shapes = result?.faceBlendshapes?.[0]?.categories;
@@ -146,6 +153,6 @@ export function readFace(result) {
   if (turn < .25 || turn > .75) return {problem: "turned"};
   const s = Object.fromEntries(shapes.map(c => [c.categoryName, c.score]));
   const pair = name => ((s[name + "Left"] || 0) + (s[name + "Right"] || 0)) / 2;
-  return {jaw: s.jawOpen || 0, chin: s.mouthShrugLower || 0, lips: pair("mouthPress"), blink: pair("eyeBlink"), smile: pair("mouthSmile"),
+  return {all: s, jaw: s.jawOpen || 0, chin: s.mouthShrugLower || 0, lips: pair("mouthPress"), blink: pair("eyeBlink"), smile: pair("mouthSmile"),
     gaze: Math.max(pair("eyeLookUp"), pair("eyeLookDown"), ((s.eyeLookOutLeft || 0) + (s.eyeLookInRight || 0)) / 2, ((s.eyeLookInLeft || 0) + (s.eyeLookOutRight || 0)) / 2) > .5 ? 1 : 0};
 }

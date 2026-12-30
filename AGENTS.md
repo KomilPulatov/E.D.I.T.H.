@@ -39,6 +39,7 @@ The current priority is verifying v6 on an iPhone. In Lie check, use the front c
 | `static/deception.mjs` | Lie check cues, weights, baseline, scoring, pitch, and turn detection, without any browser APIs |
 | `static/lie-check.mjs` | Runs the face tracker and shows Lie check results |
 | `truth.py` | Holds recent Lie check audio in RAM and has Gemini rate each answer's words |
+| `lie_tests.py` | Saves Lie check answers with the user's true/lie marks when asked, and reports how often EDITH was right |
 | `face_files.py` | Downloads and verifies the face tracker into `static/vendor/`, which git ignores |
 | `static/sources.mjs` | Reads and merges search sources from Gemini messages |
 | `static/translation.mjs` | Translation language-pair rules and mode messages |
@@ -52,6 +53,7 @@ The current priority is verifying v6 on an iPhone. In Lie check, use the front c
 - Translator mode swaps the session's system instruction with a Gemini `contextUpdate`, which needs `gemini-live-1` or `gemini-4-live`. The browser sends only language codes. `server.py` owns the language list and instruction text. Translator mode keeps the camera and wake mode off.
 - Web search is enabled in the Gemini setup message unless `EDITH_WEB_SEARCH` is `off`. Google's terms require showing its search suggestions unmodified with each searched answer, and forbid tracking link clicks. Search results are untrusted: keep titles as text, links to http(s), and the suggestions iframe without `allow-scripts`.
 - Memory data in `edith-v6/memory/` and `edith-v5/memory/` is private: never commit, print or open it without being asked. Photos travel only over the authenticated `/live` WebSocket, never by URL. Tests must set `EDITH_MEMORY_DIR` to a temporary folder. Treat Gemini function arguments and photo text as untrusted.
+- Saved lie checks in `edith-v6/lie-tests/` hold recordings of real people. Never commit or upload them, and open them only when the user asks for an analysis. Saving stays off by default, and the consent reminder stays next to the switch. Tests must set `EDITH_LIE_TESTS_DIR` to a temporary folder.
 - Lie check video must never leave the phone, and Lie check uses no Gemini Live session. Keep its warning and wording honest: it gives a lean, never a verdict or a percentage chance of lying. Change cue weights only to published values. The page's Content-Security-Policy blocks the face library's usage reports; keep it.
 - Preserve tap-to-talk, hands-free echo suppression, and capture cleanup when changing shared voice code. Keep JavaScript MIME registration for `.mjs` in `server.py` so Windows serves modules Safari can load.
 - Use localhost for desktop testing and HTTPS for iPhone microphone and camera testing. A temporary Cloudflare URL is publicly reachable while its tunnel runs. Keep using the app's access code.

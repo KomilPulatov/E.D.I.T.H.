@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {AnswerTracker,Baseline,CUES,Loudness,Measurements,MouthMotion,judge,pitch,readFace} from "../static/deception.mjs";
+import {averageFace,AnswerTracker,Baseline,CUES,Loudness,Measurements,MouthMotion,judge,pitch,readFace} from "../static/deception.mjs";
 // Pitch: pure tones and a voice-like sum of harmonics, without octave errors. Noise has none.
 const tone=(hz,parts=[1])=>Float32Array.from({length:640},(_,i)=>parts.reduce((s,a,k)=>s+a*Math.sin(2*Math.PI*hz*(k+1)*i/16000),0)*.1);
 for(const hz of [85,120,210,330]) for(const parts of [[1],[1,.8,.6,.4],[.3,1,.5]]) assert.ok(Math.abs(pitch(tone(hz,parts))/hz-1)<.03,`${hz} ${pitch(tone(hz,parts))}`);
@@ -10,6 +10,9 @@ assert.ok(voiced<5);assert.equal(pitch(new Float32Array(640)),0);
 const usual={chin:.1,lips:.1,blink:15,gaze:.2,smile:.2,pitch:4},words={gaps:3,details:5,uncertain:3,corrections:3,logic:7,negative:2,repeats:2};
 const b=new Baseline();for(let i=0;i<4;i++)b.add(usual,8000);assert.equal(b.ready,false);b.add(usual,1000);assert.equal(b.ready,true);
 assert.equal(b.z("details",1),null);b.addValues(words);
+// A small shift is shown, but marked slight. A strong one is not.
+const small=judge({...usual,...words,uncertain:5,details:4},b);assert.equal(small.lean,"lie");assert.equal(small.slight,true);
+assert.equal(judge({details:1,logic:2,uncertain:8,gaps:0},b).slight,false);
 // Behaving as usual is unclear, and only cues the research supports can tip it.
 assert.equal(judge({...usual,...words},b).lean,"unclear");
 assert.equal(judge({...usual,...words},b).meter,0);
@@ -42,4 +45,5 @@ const face=(left,nose,right,shapes=[])=>{const p=[];p[1]={x:nose};p[234]={x:left
 assert.equal(readFace({faceLandmarks:[],faceBlendshapes:[]}),null);
 assert.equal(readFace(face(.4,.42,.44)).problem,"far");assert.equal(readFace(face(.3,.35,.7)).problem,"turned");
 assert.equal(readFace(face(.3,.5,.7,[{categoryName:"eyeBlinkLeft",score:1},{categoryName:"eyeBlinkRight",score:.8}])).blink,.9);
+assert.deepEqual(averageFace([{all:{jawOpen:.2}},{all:{jawOpen:.4}}]),{jawOpen:.3});assert.deepEqual(averageFace([]),{});
 console.log("Lie check pitch, baseline, scoring, turn and face checks passed.");

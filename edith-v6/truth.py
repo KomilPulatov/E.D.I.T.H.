@@ -8,6 +8,7 @@ import logging
 import os
 import wave
 
+import lie_tests
 import memory
 
 log = logging.getLogger("edith.truth")
@@ -62,11 +63,12 @@ async def rate_answer(pcm, earlier):
 
 
 class TruthSession:
-    """The recent audio and answers of one connection, held only in RAM."""
+    """The recent audio and answers of one connection, held only in RAM unless the user saves the test."""
     def __init__(self):
         self.tasks = set()
         self.turn = asyncio.Lock()  # One at a time, so each answer is compared with all before it.
         self.used = 0
+        self.saved = None  # Set only when the user chose to save this test.
         self.reset()
 
     def reset(self):
@@ -77,11 +79,12 @@ class TruthSession:
         for task in self.tasks:
             task.cancel()
 
-    def command(self, ws, event):
+    async def command(self, ws, event):
         """Handle a lie check message from the phone. True if this was one."""
         kind = event.get("type") if isinstance(event, dict) else None
         if kind == "truth_reset":
             self.reset()
+            self.saved = lie_tests.SavedTest() if event.get("save") is True else None
         elif kind == "truth_audio":
             data = event.get("data")
             if isinstance(data, str) and len(data) <= 24000:
@@ -94,14 +97,41 @@ class TruthSession:
         elif kind == "truth_answer":
             answer_id, ms = event.get("id"), event.get("ms")
             if type(answer_id) is int and type(ms) is int and 0 < ms <= 40000:
-                task = asyncio.create_task(self.answer(ws, answer_id, bytes(self.audio[-(ms * RATE // 1000 // 2 * 2):]), self.earlier))
+                pcm = bytes(self.audio[-(ms * RATE // 1000 // 2 * 2):])
+                await self.keep(ws, lambda test: test.add(answer_id, wav(pcm), event.get("baseline") is True, event.get("measured")))
+                task = asyncio.create_task(self.answer(ws, answer_id, pcm, self.earlier, self.saved))
                 self.tasks.add(task)
                 task.add_done_callback(self.tasks.discard)
+        elif kind in ("truth_score", "truth_label"):
+            answer_id, label = event.get("id"), event.get("label")
+            if type(answer_id) is int and kind == "truth_score":
+                await self.keep(ws, lambda test: test.update(answer_id, score=lie_tests.small(event.get("score"))))
+            elif type(answer_id) is int and (label is None or label in lie_tests.LABELS):
+                await self.keep(ws, lambda test: test.update(answer_id, label=label))
+        elif kind == "truth_clear":
+            if self.saved:
+                self.saved.deleted = True  # A rating still on its way must not bring a file back.
+                self.saved = None
+            try:
+                lie_tests.clear()
+            except OSError:
+                await ws.send_json({"type": "error", "message": "Some saved tests could not be deleted. Delete the lie-tests folder on the PC."})
+            await ws.send_json({"type": "truth_saved", **lie_tests.counts()})
         else:
             return False
         return True
 
-    async def answer(self, ws, answer_id, pcm, earlier):
+    async def keep(self, ws, change):
+        if not self.saved:
+            return
+        try:
+            change(self.saved)
+        except OSError as exc:
+            log.warning("Saving a lie check failed: %s", type(exc).__name__)
+            await ws.send_json({"type": "error", "message": "This answer could not be saved on the PC."})
+        await ws.send_json({"type": "truth_saved", **lie_tests.counts()})
+
+    async def answer(self, ws, answer_id, pcm, earlier, saved):
         try:
             async with self.turn:
                 self.used += 1
@@ -114,6 +144,11 @@ class TruthSession:
             # Never log audio, transcripts or request details.
             log.warning("Rating an answer failed: %s", type(exc).__name__)
             result = {"error": True, "words": 0}
+        if saved:
+            try:
+                saved.update(answer_id, words=result)
+            except OSError as exc:
+                log.warning("Saving a rating failed: %s", type(exc).__name__)
         try:
             await ws.send_json({"type": "truth_result", "id": answer_id, **result})
         except Exception:

@@ -17,6 +17,7 @@ import server
 # Never touch the real memory folder, and never call Gemini.
 FOLDER = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ["EDITH_MEMORY_DIR"] = FOLDER.name
+os.environ["EDITH_LIE_TESTS_DIR"] = os.path.join(FOLDER.name, "lie-tests")
 JPEG = b"\xff\xd8\xff" + b"0" * 50
 PHOTO = base64.b64encode(JPEG).decode()
 

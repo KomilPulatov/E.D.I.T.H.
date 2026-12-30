@@ -13,11 +13,13 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import face_files
+import lie_tests
 import memory
 import server
 import truth
 
 FOLDER = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+os.environ["EDITH_LIE_TESTS_DIR"] = str(Path(FOLDER.name) / "lie-tests")
 CODE = "a-private-test-code-12345"
 GOOD = {"transcript": "I was at home all day", "ratings": {key: 5 for key in truth.RATINGS}, "contradiction": "", "question": "Who saw you?"}
 
@@ -60,9 +62,43 @@ class TruthTest(unittest.TestCase):
                 ws.send_json({"type": "truth_audio", "data": base64.b64encode(b"\3\0" * 1600).decode()})
                 ws.send_json({"type": "truth_answer", "id": 4, "ms": 400})
                 self.assertEqual(ws.receive_json()["id"], 4)
+        self.assertFalse(lie_tests.folder().exists())  # Nothing is saved unless asked.
         self.assertEqual(asked[0][0], truth.wav(b"\2\0" * 3200))  # Only the last 200 ms.
         self.assertIn("at home all day 1", asked[1][1])
         self.assertNotIn("at home", asked[3][1])  # A new person starts without earlier answers.
+
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key", "EDITH_ACCESS_CODE": CODE, "EDITH_MEMORY_DIR": FOLDER.name})
+    def test_saving(self):
+        async def ask(*_args): return GOOD
+        with tempfile.TemporaryDirectory() as place, patch.dict(os.environ, {"EDITH_LIE_TESTS_DIR": place}), patch.object(memory, "ask_gemini", ask):
+            (Path(place) / "notes.txt").write_text("mine")
+            with TestClient(server.app) as client, client.websocket_connect("/live", headers={"origin": "http://testserver"}) as ws:
+                def until(kind, **wanted):
+                    while True:
+                        msg = ws.receive_json()
+                        if msg["type"] == kind and wanted.items() <= msg.items(): return msg
+                ws.send_json({"code": CODE})
+                self.assertEqual(until("ready")["saved"], {"answers": 0, "labelled": 0})
+                ws.send_json({"type": "truth_reset", "save": True})
+                ws.send_json({"type": "truth_audio", "data": base64.b64encode(b"\1\0" * 3200).decode()})
+                for n in (1, 2, 3):
+                    ws.send_json({"type": "truth_answer", "id": n, "ms": 200, "baseline": n == 1, "measured": {"cues": {"pitch": n}}})
+                    until("truth_result", id=n)
+                    ws.send_json({"type": "truth_score", "id": n, "score": {"lean": "lie", "slight": n == 3, "total": .3, "z": {"pitch": n}}})
+                for label in ({"id": 2, "label": "lie"}, {"id": 3, "label": "truth"}, {"id": 3, "label": "perhaps"}, {"id": 99, "label": "lie"}, {"id": "../x", "label": "lie"}):
+                    ws.send_json({"type": "truth_label", **label})
+                until("truth_saved", answers=2, labelled=2)
+                test = next(p for p in Path(place).iterdir() if p.is_dir())
+                self.assertEqual(len(list(test.glob("*.wav"))), 3)
+                self.assertEqual((test / "0002.wav").read_bytes(), truth.wav(b"\1\0" * 3200))
+                saved = lie_tests.saved_answers()
+                self.assertEqual([(a["id"], a["label"], a["words"]["transcript"], a["measured"]["cues"]["pitch"]) for a in saved], [(2, "lie", GOOD["transcript"], 2), (3, "truth", GOOD["transcript"], 3)])
+                self.assertIn("Clear leans: 1 of 1 right", lie_tests.report())
+                self.assertIn("Slight leans: 0 of 1 right", lie_tests.report())
+                self.assertIn("pitch: -1.00", lie_tests.report())
+                ws.send_json({"type": "truth_clear"})
+                until("truth_saved", answers=0)
+                self.assertEqual([p.name for p in Path(place).iterdir()], ["notes.txt"])
 
     def test_page_only_connects_here(self):
         with patch.dict(os.environ, {"EDITH_MEMORY_DIR": FOLDER.name}), TestClient(server.app) as client:

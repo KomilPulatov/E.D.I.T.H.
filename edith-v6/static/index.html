@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>EDITH</title>
 <link rel="manifest" href="/static/manifest.json">
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=16">
 </head>
 <body>
 <main>
@@ -25,6 +25,11 @@
     <section id="liePanel" class="lie-panel" hidden>
       <div class="section-title"><h2>Lie check</h2><button id="flipCamera" class="quiet" type="button">Use front camera</button></div>
       <p id="lieState" role="status"></p>
+      <div id="saveTests" class="lie-save" hidden>
+        <label><input id="saveTest" type="checkbox"> Save this test</label>
+        <p>Keeps each answer's audio, words and measurements on your PC, so EDITH can be checked and improved. No video. Get the person's OK to be recorded first, then mark each answer as true or a lie.</p>
+        <div class="section-title"><small id="savedState" role="status"></small><button id="clearTests" class="quiet" type="button">Delete all</button></div>
+      </div>
       <div id="lieLive" class="lie-live"></div>
       <div id="lieResults" aria-live="polite"></div>
       <p class="lie-warning">Often wrong. Systems like this are right about 57–59% of the time on new people, and guessing gets 50%. Nerves, stress or a hard question look the same as a lie. Never accuse or decide anything from it.</p>
@@ -76,10 +81,10 @@
       <button id="talk" class="talk" aria-pressed="false"><span class="mic" aria-hidden="true">◉</span><span id="talkLabel">Tap to speak</span></button>
       <form id="textForm" class="text-form"><input id="question" aria-label="Your question" placeholder="Or type a question" maxlength="2000" autocomplete="off"><button type="submit">Send</button></form>
     </div>
-    <p class="privacy">While waiting for “Hey EDITH”, audio is processed on this phone only, and the camera and AI connection are off. During a conversation, enabled inputs stream to Gemini, which may search Google to answer. While remembering is on, photos are saved on your PC and sent to Gemini to be described. In Lie check, video stays on this phone, and each answer's audio goes to Gemini to rate its words. Audio and transcripts are never saved. Keep the app in the foreground.</p>
+    <p class="privacy">While waiting for “Hey EDITH”, audio is processed on this phone only, and the camera and AI connection are off. During a conversation, enabled inputs stream to Gemini, which may search Google to answer. While remembering is on, photos are saved on your PC and sent to Gemini to be described. In Lie check, video stays on this phone, and each answer's audio goes to Gemini to rate its words. Audio and transcripts are saved only in a lie check with “Save this test” on. Keep the app in the foreground.</p>
   </section>
   <p id="notice" role="alert"></p>
 </main>
-<script type="module" src="/static/app.js?v=13"></script>
+<script type="module" src="/static/app.js?v=16"></script>
 </body>
 </html>

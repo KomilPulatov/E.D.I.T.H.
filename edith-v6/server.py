@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from websockets.asyncio.client import connect
 
+import lie_tests
 import memory
 import truth
 
@@ -309,7 +310,7 @@ async def live(ws: WebSocket):
         checks = truth.TruthSession()
         model = os.getenv("GEMINI_MODEL", "gemini-live-1")
         try:
-            await ws.send_json({"type": "ready", "languages": LANGUAGES})
+            await ws.send_json({"type": "ready", "languages": LANGUAGES, "saved": lie_tests.counts()})
             await ws.send_json(memory_state())
             camera = Camera()
             # Gemini is connected only between "start" and "stop", so wake standby uses no AI session.
@@ -331,7 +332,7 @@ async def wait_for_start(ws, camera, checks):
     # Media still in flight from the previous conversation is dropped here. Memory works without the AI.
     while True:
         event = await ws.receive_json()
-        if checks.command(ws, event) or await memory_command(ws, event, camera):
+        if await checks.command(ws, event) or await memory_command(ws, event, camera):
             continue
         if isinstance(event, dict) and event.get("type") == "start":
             return
