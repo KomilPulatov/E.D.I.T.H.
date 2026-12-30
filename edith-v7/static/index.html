@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101a21">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>EDITH</title>
+<link rel="manifest" href="/static/manifest.json">
+<link rel="stylesheet" href="/static/style.css?v=19">
+</head>
+<body>
+<main>
+  <header><div class="brand"><span class="mark">E</span><div><h1>EDITH</h1><small>Personal assistant · v0.7</small></div></div><span id="status" class="status" role="status">Offline</span></header>
+  <section id="login" class="panel"><h2>Start a session</h2><p>Enter the private access code shown in your computer's EDITH terminal.</p><form id="connectForm"><label for="access">Access code</label><input id="access" name="access" type="password" autocomplete="off" required><button class="primary" type="submit" id="connect">Connect to EDITH</button></form></section>
+  <section id="session" hidden>
+    <div class="viewer">
+      <video id="camera" playsinline muted autoplay hidden></video>
+      <div id="placeholder" class="placeholder"><div class="orb"><span></span></div><p>Camera is off</p></div>
+      <div class="viewer-top"><span id="vision" class="tag">VISION OFF</span><span id="sessionTime" class="tag">10:00</span></div>
+      <div id="lieVerdict" class="lie-verdict" role="status" hidden></div>
+      <div class="viewer-bottom"><button id="cameraButton" class="secondary">Enable camera</button><button id="disconnect" class="secondary">End session</button></div>
+    </div>
+    <section id="liePanel" class="lie-panel" hidden>
+      <div class="section-title"><h2>Lie check</h2><button id="flipCamera" class="quiet" type="button">Use front camera</button></div>
+      <button id="glassesCamera" class="mode-option" type="button" aria-pressed="false" hidden>Use glasses camera</button><p id="glassesState" role="status"></p>
+      <p id="lieState" role="status"></p>
+      <div id="saveTests" class="lie-save" hidden>
+        <label><input id="saveTest" type="checkbox"> Save this test</label>
+        <p>Keeps each answer's audio, words and measurements on your PC, so EDITH can be checked and improved. No video. Get the person's OK to be recorded first, then mark each answer as true or a lie.</p>
+        <div class="section-title"><small id="savedState" role="status"></small><button id="clearTests" class="quiet" type="button">Delete all</button></div>
+      </div>
+      <div id="lieLive" class="lie-live"></div>
+      <div id="lieResults" aria-live="polite"></div>
+      <p class="lie-warning">Often wrong. Systems like this are right about 57–59% of the time on new people, and guessing gets 50%. Nerves, stress or a hard question look the same as a lie. Never accuse or decide anything from it.</p>
+    </section>
+    <section class="memory">
+      <div class="mode-options"><button id="remember" class="mode-option" aria-pressed="false" type="button">Start remembering</button><button id="memoryOpen" class="mode-option" type="button">Memory (0)</button></div>
+      <p id="rememberState" role="status">Remembering is off. No photos are saved.</p>
+      <div id="memoryPanel" hidden>
+        <p id="memoryEmpty">Nothing saved yet.</p>
+        <div id="memoryItems"></div>
+        <button id="memoryMore" type="button" hidden>Show older</button>
+        <p>Automatic photos are deleted after 7 days unless you keep them.</p>
+        <button id="memoryClear" type="button">Delete everything</button>
+      </div>
+    </section>
+    <section class="conversation"><div class="section-title"><h2>Conversation</h2><button id="clear" class="quiet">Clear</button></div><div id="messages" aria-live="polite" class="messages"><p class="empty">Ask EDITH about anything around you.</p></div></section>
+    <div class="controls">
+      <fieldset class="voice-mode">
+        <legend>EDITH is your</legend>
+        <div class="mode-options">
+          <button id="assistantPurpose" class="mode-option" aria-pressed="true" type="button">Assistant</button>
+          <button id="translatePurpose" class="mode-option" aria-pressed="false" type="button">Translator</button>
+          <button id="truthPurpose" class="mode-option" aria-pressed="false" type="button">Lie check</button>
+        </div>
+      </fieldset>
+      <div id="translateSetup" class="wake-panel" hidden>
+        <div class="language-pair">
+          <select id="languageA" aria-label="First language"></select>
+          <span aria-hidden="true">⇄</span>
+          <select id="languageB" aria-label="Second language"></select>
+        </div>
+        <p>Speak either language and EDITH says it in the other. Let each translation finish before the next person speaks.</p>
+      </div>
+      <fieldset id="voiceModes" class="voice-mode">
+        <legend>Voice mode</legend>
+        <div class="mode-options">
+          <button id="manualMode" class="mode-option" aria-pressed="true" type="button">Tap to talk</button>
+          <button id="autoMode" class="mode-option" aria-pressed="false" type="button">Hands-free</button>
+          <button id="wakeMode" class="mode-option" aria-pressed="false" type="button">Hey EDITH</button>
+        </div>
+      </fieldset>
+      <div id="wakeSetup" class="wake-panel" hidden>
+        <div class="section-title"><h2>Wake phrase</h2><span id="enrolled" class="tag">Not trained</span></div>
+        <p id="wakeHelp">Say “Hey EDITH” three times, pausing after each.</p>
+        <div id="wakeMeter" class="wake-meter" aria-hidden="true" hidden><span id="wakeLevel"></span></div>
+        <div class="mode-options"><button id="trainWake" type="button">Train on this phone</button><button id="forgetWake" type="button">Forget phrase</button></div>
+      </div>
+      <p id="micState" class="mic-state" role="status">Microphone off</p>
+      <button id="talk" class="talk" aria-pressed="false"><span class="mic" aria-hidden="true">◉</span><span id="talkLabel">Tap to speak</span></button>
+      <form id="textForm" class="text-form"><input id="question" aria-label="Your question" placeholder="Or type a question" maxlength="2000" autocomplete="off"><button type="submit">Send</button></form>
+    </div>
+    <p class="privacy">While waiting for “Hey EDITH”, audio is processed on this phone only, and the camera and AI connection are off. During a conversation, enabled inputs stream to Gemini, which may search Google to answer. While remembering is on, photos are saved on your PC and sent to Gemini to be described. In Lie check, video stays on this phone, and each answer's audio goes to Gemini to rate its words. Audio and transcripts are saved only in a lie check with “Save this test” on. Keep the app in the foreground.</p>
+  </section>
+  <p id="notice" role="alert"></p>
+</main>
+<script type="module" src="/static/app.js?v=19"></script>
+</body>
+</html>

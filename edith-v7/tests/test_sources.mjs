@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import { mergeGrounding, readGrounding } from "../static/sources.mjs";
+const none = {sources: [], suggestions: []};
+for (const bad of [undefined, null, {}, {groundingChunks: "x"}, {groundingChunks: [null, {}, {web: {}}, {web: {uri: 5}}, {web: {uri: "not a url"}}]}, {searchEntryPoint: {renderedContent: "  "}}]) assert.deepEqual(readGrounding(bad), none);
+for (const uri of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd"]) assert.deepEqual(readGrounding({groundingChunks: [{web: {uri, title: "x"}}]}), none);
+const a = readGrounding({groundingChunks: [{web: {uri: "https://a.example/1", title: " a.example "}}, {web: {uri: "https://b.example/2"}}], searchEntryPoint: {renderedContent: "<div>chips</div>"}});
+assert.deepEqual(a, {sources: [{url: "https://a.example/1", title: "a.example"}, {url: "https://b.example/2", title: "b.example"}], suggestions: ["<div>chips</div>"]});
+const b = readGrounding({groundingChunks: [{web: {uri: "https://b.example/2"}}, {web: {uri: "https://c.example/3", title: "C"}}], searchEntryPoint: {renderedContent: "<div>chips</div>"}});
+const merged = mergeGrounding(a, b);
+assert.deepEqual(merged.sources.map(s => s.title), ["a.example", "b.example", "C"]);
+assert.equal(merged.suggestions.length, 1);
+assert.equal(a.sources.length, 2);
+console.log("Search source tests passed.");

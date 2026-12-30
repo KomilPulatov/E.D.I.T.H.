@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import { DEFAULT_PAIR, choosePair, modeMessage, validPair } from "../static/translation.mjs";
+const languages = {en:"English", uz:"Uzbek", ru:"Russian"};
+assert.equal(validPair(DEFAULT_PAIR,languages),true);
+for (const bad of [null,"en",["en"],["en","en"],["en","xx"],["en","toString"],["en",1],["en","uz","ru"]]) assert.equal(validPair(bad,languages),false);
+assert.deepEqual(choosePair(["en","uz"],0,"ru"),["ru","uz"]);
+assert.deepEqual(choosePair(["en","uz"],1,"ru"),["en","ru"]);
+assert.deepEqual(choosePair(["en","uz"],0,"uz"),["uz","en"]);
+assert.deepEqual(choosePair(["en","uz"],1,"en"),["uz","en"]);
+assert.deepEqual(modeMessage("translate",["en","uz"]),{type:"mode",mode:"translate",languages:["en","uz"]});
+assert.deepEqual(modeMessage("assistant",["en","uz"]),{type:"mode",mode:"assistant"});
+console.log("Translation language-pair tests passed.");

@@ -23,6 +23,8 @@ EDITH is an iPhone-first voice and vision assistant. Safari captures audio and o
 
 The current priority is verifying v6 on an iPhone. In Lie check, use the front camera, finish the baseline, answer one question, and confirm that a result with a transcript appears. Say “start remembering things”, show the camera a few objects, then ask where one is and confirm that the right photo appears. Ask a current question, such as today's weather in a named city, and confirm that sources appear under the answer. Train with three samples, say “Hey EDITH,” confirm the camera and AI turn on, ask several questions, then say “thank you” and confirm both turn off and standby resumes. Also check that ending the session or backgrounding Safari releases the microphone and camera.
 
+`edith-v7/` is a copy of v6 that adds CY05 glasses as the Lie check camera (`glasses.py`, `start.py --glasses`). Its parts were checked on real glasses, but the whole flow was not. Glasses video stays in the PC's memory: never save it or send it on. Its `memory/` and `lie-tests/` are private like v6's.
+
 ## Code map
 
 | Path under `edith-v6/` | Responsibility |
