@@ -8,7 +8,9 @@ let voiced=0;for(let i=0;i<50;i++)voiced+=pitch(Float32Array.from({length:640},(
 assert.ok(voiced<5);assert.equal(pitch(new Float32Array(640)),0);
 // Baseline: needs both enough chunks and enough speech.
 const usual={chin:.1,lips:.1,blink:15,gaze:.2,smile:.2,pitch:4},words={gaps:3,details:5,uncertain:3,corrections:3,logic:7,negative:2,repeats:2};
-const b=new Baseline();for(let i=0;i<4;i++)b.add(usual,8000);assert.equal(b.ready,false);b.add(usual,1000);assert.equal(b.ready,true);
+const b=new Baseline();for(let i=0;i<4;i++)b.add(usual,4000);b.words=60;assert.equal(b.ready,false);b.add(usual,1000);assert.equal(b.ready,true);
+// Too few words keeps it open, unless the words cannot be checked or there was plenty of speech.
+b.words=30;assert.equal(b.ready,false);assert.equal(b.progress(),.5);b.failed=true;assert.equal(b.ready,true);b.failed=false;b.ms=45000;assert.equal(b.ready,true);b.ms=17000;b.words=60;
 assert.equal(b.z("details",1),null);b.addValues(words);
 // A small shift is shown, but marked slight. A strong one is not.
 const small=judge({...usual,...words,uncertain:5,details:4},b);assert.equal(small.lean,"lie");assert.equal(small.slight,true);
@@ -25,8 +27,8 @@ for(const c of wild.cues)assert.ok(Math.abs(c.z)<=2);
 // Turns: brief noise is ignored, pauses are bridged, long answers are cut.
 const run=(t,pattern,max)=>{const out=[];let now=0;for(const [on,ms] of pattern)for(let i=0;i<ms;i+=20){now+=20;const e=t.push(now,on,max);if(e)out.push(e);}return out;};
 assert.deepEqual(run(new AnswerTracker(),[[true,200],[false,2000]]),[]);
-let events=run(new AnswerTracker(),[[true,2000],[false,800],[true,1000],[false,1500]]);
-assert.deepEqual(events.map(e=>e.type),["start","end"]);assert.ok(Math.abs(events[1].ms-3800)<60);assert.equal(events[1].short,false);
+let events=run(new AnswerTracker(),[[true,2000],[false,800],[true,1000],[false,1900]]);
+assert.deepEqual(events.map(e=>e.type),["start","end"]);assert.ok(Math.abs(events[1].ms-3800)<60);assert.equal(events[1].short,false);assert.ok(Math.abs(events[1].spoken-3000)<60);
 assert.equal(run(new AnswerTracker(),[[true,500],[false,2000]])[1].short,true);
 events=run(new AnswerTracker(),[[true,9000]],8000);assert.ok(events[1].span>=8000&&events[1].span<8100);
 // Only a moving mouth counts as speaking.

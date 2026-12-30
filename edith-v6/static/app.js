@@ -4,7 +4,7 @@ import { DEFAULT_PAIR, choosePair, modeMessage, validPair } from "./translation.
 import { isEndingPhrase } from "./conversation.mjs?v=8";
 import { mergeGrounding, readGrounding } from "./sources.mjs?v=10";
 import { PhotoPicker, SIZE, brightness } from "./memory.mjs?v=11";
-import { createLieCheck, loadFaceTracker } from "./lie-check.mjs?v=16";
+import { createLieCheck, loadFaceTracker } from "./lie-check.mjs?v=18";
 const $ = id => document.getElementById(id);
 let ws, audio, worklet, micStream, micSource, silentGain, cameraStream, frameTimer, timer;
 let connected = false, listening = false, startingMic = false, cameraStarting = false;
@@ -109,7 +109,7 @@ function applyPurpose(next, pair = languagePair) {
   } else if (purpose === "truth") {
     // Measured on the phone, so the live AI session is not needed.
     stopCamera(); stopAI(); voiceMode = "manual";
-    $("lieState").textContent = "Tell the person what this does and get their OK first. Film their face from the front in good light, then tap Start. It learns their normal from about 30 seconds of easy questions.";
+    $("lieState").textContent = "Tell the person what this does and get their OK first. Film their face from the front in good light, then tap Start. It first learns how they normally talk, from about 60 words of easy answers in English, Russian or Uzbek.";
   } else if (wasChecking) { stopCamera(); startAI(); }
   if (wasChecking) { frontCamera = false; lies.clear(); }
   notice(""); refreshMode();

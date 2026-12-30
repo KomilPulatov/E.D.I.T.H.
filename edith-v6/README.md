@@ -11,8 +11,8 @@ Lie check films a person while they talk and says whether each answer **leans li
 1. Tell the person what it does and get their OK. Recording rules differ by country, and the EU bans inferring emotions at work and in education.
 2. Turn the microphone off, select **Lie check**, and tap **Start lie check**. The first start downloads the face tracker, which can take a while.
 3. Film their face from the front, close and in good light. Use **Use front camera** to try it on yourself.
-4. **Baseline:** ask easy questions they have no reason to lie about, until it reaches 100%. This takes about 30 seconds of their speech.
-5. Ask your question. The answer is checked about a second after they stop talking. Answers over 30 seconds are split.
+4. **Baseline:** ask easy questions they have no reason to lie about, until it reaches 100%. It needs at least 15 seconds of real speech without the pauses, and about 60 words, or 45 seconds if they say little. EDITH suggests questions that get longer answers. The person can speak **English, Russian or Uzbek**; words in other languages are not judged.
+5. Ask your question. The answer is checked about two seconds after they stop talking. Answers over 30 seconds are split.
 6. Stop and start again for another person.
 
 How it decides: each cue is compared with the same person's baseline and weighted by the average difference between lies and truths (*d*) across 120 samples of people, [DePaulo et al. 2003](https://pubmed.ncbi.nlm.nih.gov/12555795/).
@@ -25,11 +25,12 @@ How it decides: each cue is compared with the same person's baseline and weighte
 
 - Looking away, blinking and smiling are shown but barely count, because the research found almost no difference. Micro-expressions are not used: they are too brief for this frame rate.
 - The words weigh most. The halved total and the cut-off for a "lean" are this project's own choices, not published values.
-- It also points out conflicts with the person's earlier answers in the same check, and suggests a question with a checkable detail.
+- The words of the whole baseline are rated together. Answers under 8 words are judged on face and voice only.
+- It also points out possible conflicts with the person's earlier answers in the same check, quoting both, and suggests a question with a checkable detail.
 - Speech counts only while the filmed mouth moves, so your questions are skipped. With several faces in view it may follow the wrong one.
 - **Saving tests:** turn on **Save this test** before you start to keep each answer's audio, words, measurements and score in `edith-v6/lie-tests/` on this PC. It is off each time you connect. Get the person's OK to be recorded first. Then tap **It was true** or **It was a lie** on each card. `.\.venv\Scripts\python.exe lie_tests.py` prints how often EDITH was right. Under 50 marked answers, that is mostly luck. **Delete all** removes every saved test. Git ignores the folder.
 - **Privacy:** video stays on the phone. Microphone audio goes to this PC, and each answer's audio, which may include a bit of your question, goes to Gemini. Unless you save the test, the last 40 seconds of audio and the answers' text are held only in RAM. The page is blocked from sending the face library's usage reports to Google.
-- **Cost:** one Gemini request per baseline part or answer, using the memory model. Set `EDITH_TRUTH_MODEL` to change it. A connection is limited to 200.
+- **Cost:** one Gemini request per baseline part or answer and one for the whole baseline, using the memory model. Set `EDITH_TRUTH_MODEL` to change it. A connection is limited to 200.
 - `start.py` downloads the face tracker (MediaPipe, 18 MB) once into `static/vendor/` and checks it against pinned hashes.
 - v0.6 starts with an empty memory. To bring yours, stop EDITH and copy `edith-v5/memory/` into `edith-v6/`.
 

@@ -21,7 +21,7 @@ import truth
 FOLDER = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ["EDITH_LIE_TESTS_DIR"] = str(Path(FOLDER.name) / "lie-tests")
 CODE = "a-private-test-code-12345"
-GOOD = {"transcript": "I was at home all day", "ratings": {key: 5 for key in truth.RATINGS}, "contradiction": "", "question": "Who saw you?"}
+GOOD = {"transcript": "I was at home all day", "ratings": {key: 5 for key in truth.RATINGS}, "conflict_earlier": "", "conflict_now": "", "both_possible": True, "language": "en", "question": "Who saw you?"}
 
 
 class TruthTest(unittest.TestCase):
@@ -34,6 +34,38 @@ class TruthTest(unittest.TestCase):
             async def ask(*_args, bad=bad): return {**GOOD, "ratings": bad}
             with patch.object(memory, "ask_gemini", ask), self.assertRaises(ValueError):
                 asyncio.run(truth.rate_answer(b"\0\0", []))
+
+    def test_only_three_languages(self):
+        async def ask(*_args): return {**GOOD, "language": "other"}
+        with patch.object(memory, "ask_gemini", ask):
+            result = asyncio.run(truth.rate_answer(b"\0\0", []))
+        self.assertEqual((result["words"], result["transcript"], result["language"]), (0, "", "other"))
+
+    def test_conflict_needs_real_quotes(self):
+        earlier = ["I was home all evening.", "I like tea."]
+        def check(before, now, both=False): return truth.conflict({"conflict_earlier": before, "conflict_now": now, "both_possible": both}, "We went to the cinema, that evening", earlier)
+        self.assertEqual(check("home all evening", "went to the cinema that evening"), {"earlier": "home all evening", "now": "went to the cinema that evening"})
+        self.assertIsNone(check("home all evening", "went to the cinema that evening", True))
+        for made_up in (("", ""), ("I was at work", "went to the cinema"), ("home all evening", "I stayed in"), ("...", "went to the cinema")):
+            self.assertIsNone(check(*made_up))
+
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key", "EDITH_ACCESS_CODE": CODE, "EDITH_MEMORY_DIR": FOLDER.name})
+    def test_whole_baseline_is_rated_together(self):
+        heard = []
+        async def ask(parts, *_args):
+            heard.append(base64.b64decode(parts[0]["inlineData"]["data"]))
+            return GOOD
+        with patch.object(memory, "ask_gemini", ask), TestClient(server.app) as client, client.websocket_connect("/live", headers={"origin": "http://testserver"}) as ws:
+            ws.send_json({"code": CODE})
+            ws.receive_json(), ws.receive_json()
+            ws.send_json({"type": "truth_reset"})
+            for n, sample in enumerate((b"\1\0", b"\2\0", b"\3\0"), 1):
+                ws.send_json({"type": "truth_audio", "data": base64.b64encode(sample * 1600).decode()})
+                ws.send_json({"type": "truth_answer", "id": n, "ms": 100, "baseline": n < 3})
+                self.assertFalse(ws.receive_json()["baseline"])
+            ws.send_json({"type": "truth_baseline"})
+            self.assertTrue(ws.receive_json()["baseline"])
+        self.assertEqual(heard[3], truth.wav(b"\1\0" * 1600 + b"\2\0" * 1600))
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key", "EDITH_ACCESS_CODE": CODE, "EDITH_MEMORY_DIR": FOLDER.name})
     def test_over_the_connection(self):

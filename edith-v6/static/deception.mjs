@@ -23,18 +23,24 @@ export const CUES = {
 // the 57-59% that audio-visual models reach on people they were not trained on (Guo et al., arXiv 2405.06995).
 // From SLIGHT to LEAN the result is shown as slight: honest answers often land there too.
 const TRUST = .5, MAX_Z = 2, SLIGHT = .1, LEAN = .28, LIMIT = .62, ENOUGH = .3;
-export const BASELINE_CHUNKS = 5, BASELINE_MS = 25000, MIN_WORDS = 8;
+// A baseline needs enough real speech for face and voice, and enough words to compare later words with.
+// If the words cannot be checked, or stay few, NO_WORDS_MS of speech is enough to go on.
+export const BASELINE_CHUNKS = 5, BASELINE_MS = 15000, BASELINE_WORDS = 60, NO_WORDS_MS = 45000, MIN_WORDS = 8;
 export const MIN_ANSWER_MS = 1000, MAX_ANSWER_MS = 30000, MAX_BASELINE_CHUNK_MS = 6000;
 const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
 
 export class Baseline {
-  constructor() { this.values = {}; this.chunks = 0; this.ms = 0; }
+  constructor() { this.values = {}; this.chunks = 0; this.ms = 0; this.words = 0; this.failed = false; }
   add(features, ms) { this.chunks++; this.ms += ms; this.addValues(features); }
   addValues(features) {
     for (const key of Object.keys(CUES)) if (Number.isFinite(features?.[key])) (this.values[key] ??= []).push(features[key]);
   }
-  get ready() { return this.chunks >= BASELINE_CHUNKS && this.ms >= BASELINE_MS; }
-  get progress() { return Math.min(1, this.chunks / BASELINE_CHUNKS, this.ms / BASELINE_MS); }
+  get ready() { return this.progress() >= 1; }
+  // ms is speech still going on, not added yet.
+  progress(ms = 0) {
+    const total = this.ms + ms, words = this.failed ? 1 : Math.max(this.words / BASELINE_WORDS, total / NO_WORDS_MS);
+    return Math.min(1, (this.chunks + (ms > 0)) / BASELINE_CHUNKS, total / BASELINE_MS, words);
+  }
   // How far a value is from this person's normal, in standard deviations, or null if either is unknown.
   z(key, value) {
     const seen = this.values[key];
@@ -60,18 +66,18 @@ export function judge(features, baseline) {
 // Finds when the filmed person speaks: sound while their mouth moves. Someone off camera moves no filmed mouth.
 export class AnswerTracker {
   constructor() { this.reset(); }
-  reset() { this.active = false; this.on = 0; this.started = this.last = 0; }
+  reset() { this.active = false; this.on = 0; this.started = this.last = this.spoken = 0; }
   push(now, speaking, maxMs = MAX_ANSWER_MS, step = 20) {
     if (!this.active) {
       this.on = speaking ? this.on + step : Math.max(0, this.on - step);
       if (this.on < 300) return null;
-      this.active = true; this.started = now - 300; this.last = now; return {type: "start"};
+      this.active = true; this.started = now - 300; this.last = now; this.spoken = 300; return {type: "start"};
     }
-    if (speaking) this.last = now;
-    if (now - this.last <= 1200 && now - this.started < maxMs) return null;
-    const ms = this.last - this.started, span = now - this.started;
+    if (speaking) { this.last = now; this.spoken += step; }
+    if (now - this.last <= 1600 && now - this.started < maxMs) return null;
+    const ms = this.last - this.started, span = now - this.started, spoken = this.spoken; // spoken leaves out pauses
     this.reset();
-    return {type: "end", ms, span, short: ms < MIN_ANSWER_MS};
+    return {type: "end", ms, span, spoken, short: ms < MIN_ANSWER_MS};
   }
 }
 export class MouthMotion {

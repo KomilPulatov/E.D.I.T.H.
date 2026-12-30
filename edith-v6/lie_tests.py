@@ -37,6 +37,12 @@ class SavedTest:
         self.answers[answer_id] = {"id": answer_id, "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "baseline": baseline, "measured": small(measured)}
         self.update(answer_id)
 
+    def add_baseline(self, words):
+        """The rating of the whole baseline, kept as answer 0."""
+        if self.answers:
+            self.answers[0] = {"id": 0, "baseline": True}
+            self.update(0, words=words)
+
     def update(self, answer_id, **changes):
         answer = self.answers.get(answer_id)
         if self.deleted or answer is None:
