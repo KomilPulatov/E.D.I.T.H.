@@ -1,0 +1,81 @@
+import asyncio
+import base64
+import io
+import os
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import face_files
+import memory
+import server
+import truth
+
+FOLDER = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+CODE = "a-private-test-code-12345"
+GOOD = {"transcript": "I was at home all day", "ratings": {key: 5 for key in truth.RATINGS}, "contradiction": "", "question": "Who saw you?"}
+
+
+class TruthTest(unittest.TestCase):
+    def test_wav(self):
+        with wave.open(io.BytesIO(truth.wav(b"\0\1" * 1600))) as f:
+            self.assertEqual((f.getframerate(), f.getnchannels(), f.getsampwidth(), f.getnframes()), (16000, 1, 2, 1600))
+
+    def test_unusable_ratings(self):
+        for bad in ({}, {**GOOD["ratings"], "details": 11}, {**GOOD["ratings"], "logic": "5"}, {**GOOD["ratings"], "gaps": True}):
+            async def ask(*_args, bad=bad): return {**GOOD, "ratings": bad}
+            with patch.object(memory, "ask_gemini", ask), self.assertRaises(ValueError):
+                asyncio.run(truth.rate_answer(b"\0\0", []))
+
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key", "EDITH_ACCESS_CODE": CODE, "EDITH_MEMORY_DIR": FOLDER.name})
+    def test_over_the_connection(self):
+        asked = []
+        async def ask(parts, schema, model=None):
+            asked.append((base64.b64decode(parts[0]["inlineData"]["data"]), parts[1]["text"]))
+            if len(asked) == 3: raise RuntimeError("quota")
+            return {**GOOD, "transcript": GOOD["transcript"] + f" {len(asked)}"}
+        with patch.object(memory, "ask_gemini", ask), patch.object(server, "connect", side_effect=AssertionError("no live session")):
+            with TestClient(server.app) as client, client.websocket_connect("/live", headers={"origin": "http://testserver"}) as ws:
+                ws.send_json({"code": CODE})
+                ws.receive_json(), ws.receive_json()
+                ws.send_json({"type": "truth_reset"})
+                for sample in (b"\1\0", b"\2\0"):
+                    ws.send_json({"type": "truth_audio", "data": base64.b64encode(sample * 3200).decode()})
+                for bad in ({"id": "1", "ms": 100}, {"id": 1, "ms": 0}, {"id": 1, "ms": 10**9}, {"id": True, "ms": 5}): ws.send_json({"type": "truth_answer", **bad})
+                ws.send_json({"type": "truth_audio", "data": "not base64!"})
+                ws.send_json({"type": "truth_answer", "id": 1, "ms": 200})
+                first = ws.receive_json()
+                self.assertEqual((first["type"], first["id"], first["words"], first["ratings"]["details"]), ("truth_result", 1, 7, 5))
+                ws.send_json({"type": "truth_answer", "id": 2, "ms": 400})
+                self.assertEqual(ws.receive_json()["id"], 2)
+                ws.send_json({"type": "truth_answer", "id": 3, "ms": 400})
+                self.assertTrue(ws.receive_json()["error"])
+                ws.send_json({"type": "truth_reset"})
+                ws.send_json({"type": "truth_audio", "data": base64.b64encode(b"\3\0" * 1600).decode()})
+                ws.send_json({"type": "truth_answer", "id": 4, "ms": 400})
+                self.assertEqual(ws.receive_json()["id"], 4)
+        self.assertEqual(asked[0][0], truth.wav(b"\2\0" * 3200))  # Only the last 200 ms.
+        self.assertIn("at home all day 1", asked[1][1])
+        self.assertNotIn("at home", asked[3][1])  # A new person starts without earlier answers.
+
+    def test_page_only_connects_here(self):
+        with patch.dict(os.environ, {"EDITH_MEMORY_DIR": FOLDER.name}), TestClient(server.app) as client:
+            self.assertEqual(client.get("/").headers["content-security-policy"], "connect-src 'self' data: blob: ws://testserver wss://testserver")
+
+    def test_face_files_are_verified(self):
+        class Reply:
+            content = b"tampered"
+            def raise_for_status(self): pass
+        with tempfile.TemporaryDirectory() as folder, patch.object(face_files.httpx, "get", return_value=Reply()):
+            with self.assertRaises(ValueError): face_files.ensure(Path(folder))
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

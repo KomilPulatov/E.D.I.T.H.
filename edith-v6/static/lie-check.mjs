@@ -1,0 +1,110 @@
+// Runs a lie check: face tracking and pitch on this phone, words rated by the server, results on screen.
+import {CUES, AnswerTracker, Baseline, Loudness, MAX_ANSWER_MS, MAX_BASELINE_CHUNK_MS, MIN_ANSWER_MS, Measurements, MIN_WORDS, MouthMotion, judge, pitch, readFace} from "./deception.mjs?v=12";
+const FRAME_MS = 60;
+const VERDICT = {lie: "LEANS LIE", truth: "LEANS TRUTH", unclear: "UNCLEAR", unknown: "NOT ENOUGH TO TELL"};
+let tracker;
+export async function loadFaceTracker() {
+  if (tracker) return tracker;
+  const {FaceLandmarker, FilesetResolver} = await import("/static/vendor/vision_bundle.mjs");
+  const files = await FilesetResolver.forVisionTasks("/static/vendor");
+  const create = delegate => FaceLandmarker.createFromOptions(files, {baseOptions: {modelAssetPath: "/static/vendor/face_landmarker.task", delegate}, runningMode: "VIDEO", numFaces: 1, outputFaceBlendshapes: true});
+  tracker = await create("GPU").catch(() => create("CPU"));
+  return tracker;
+}
+export function createLieCheck({$, video, send, encode}) {
+  let running = false, baseline, tracking, mouth, loudness, now, frames, last, answer, answers, nextId, face, faceAt, problem, lastFrame, lastVideo, shownAt;
+  function start() {
+    baseline = new Baseline(); tracking = new AnswerTracker(); mouth = new MouthMotion(); loudness = new Loudness();
+    now = 0; frames = []; last = null; answer = null; answers = new Map(); nextId = 1; face = null; faceAt = -Infinity; problem = "none"; lastFrame = 0; lastVideo = -1; shownAt = 0;
+    running = true; $("lieResults").replaceChildren(); send({type: "truth_reset"}); show(); requestAnimationFrame(look);
+  }
+  function stop() {
+    // Stopping right after the last answer still checks it.
+    const ms = tracking.last - tracking.started;
+    if (answer && baseline.ready && ms >= MIN_ANSWER_MS) { flush(); finish(answer.result(), {ms, span: now - tracking.started}); }
+    running = false; answer = null; $("lieVerdict").hidden = true; $("lieLive").replaceChildren(); $("lieState").textContent = "Stopped. Start again for a new baseline.";
+  }
+  function look(time) {
+    if (!running) return;
+    requestAnimationFrame(look);
+    if (time - lastFrame < FRAME_MS || video.readyState < 2 || video.currentTime === lastVideo) return;
+    lastFrame = time; lastVideo = video.currentTime;
+    let seen; try { seen = readFace(tracker.detectForVideo(video, time)); } catch { seen = null; }
+    problem = seen ? seen.problem : "none";
+    if (seen && !problem) {
+      face = seen; faceAt = performance.now(); mouth.push(faceAt, seen.jaw);
+      answer?.addFace(faceAt, seen);
+    }
+    if (time - shownAt > 400) { shownAt = time; show(); }
+  }
+  // Called for every 20 ms of microphone audio.
+  function hear(buffer) {
+    if (!running) return;
+    now += 20;
+    const pcm = new Int16Array(buffer), samples = Float32Array.from(pcm, v => v / 32768);
+    const loud = loudness.push(samples), clock = performance.now();
+    if (answer && loud && last) { const both = new Float32Array(640); both.set(last); both.set(samples, 320); answer.addPitch(pitch(both)); }
+    last = samples; frames.push(pcm);
+    if (frames.length === 10) flush();
+    const event = tracking.push(now, loud && clock - faceAt < 500 && mouth.moving(clock), baseline.ready ? MAX_ANSWER_MS : MAX_BASELINE_CHUNK_MS);
+    if (event?.type === "start") answer = new Measurements();
+    else if (event) { flush(); if (!event.short) finish(answer.result(), event); answer = null; }
+  }
+  function flush() {
+    if (!frames.length) return;
+    const all = new Int16Array(frames.length * 320); frames.forEach((f, i) => all.set(f, i * 320)); frames = [];
+    send({type: "truth_audio", data: encode(all.buffer)});
+  }
+  function finish(features, {ms, span}) {
+    const id = nextId++, calm = !baseline.ready;
+    if (calm) baseline.add(features, ms);
+    const item = {calm, features}; answers.set(id, item);
+    if (!calm) { item.card = card(id); draw(item, "Checking the words…"); }
+    send({type: "truth_answer", id, ms: Math.min(MAX_ANSWER_MS + 2000, Math.round(span + 300))});
+    show();
+  }
+  function onResult(msg) {
+    const item = answers?.get(msg.id); if (!item) return;
+    const words = msg.ratings && msg.words >= MIN_WORDS ? msg.ratings : {};
+    if (item.calm) { baseline.addValues(words); return; }
+    Object.assign(item.features, words); Object.assign(item, {transcript: msg.transcript, contradiction: msg.contradiction, question: msg.question});
+    draw(item, msg.error ? "The words could not be checked. This uses face and voice only." : msg.words < MIN_WORDS ? "Too short to judge the words. Face and voice only." : "");
+  }
+  function line(tag, text, name) { const e = document.createElement(tag); e.textContent = text; if (name) e.className = name; return e; }
+  function card(id) { const e = document.createElement("article"); e.className = "lie-card"; e.dataset.id = id; $("lieResults").prepend(e); return e; }
+  function meter(result) {
+    const bar = document.createElement("div"), dot = document.createElement("span"); bar.className = "lie-meter"; bar.setAttribute("aria-hidden", "true");
+    dot.style.left = 50 + result.meter * 46 + "%"; bar.append(dot); return bar;
+  }
+  function draw(item, note) {
+    const result = judge(item.features, baseline), e = item.card; e.dataset.lean = result.lean;
+    e.replaceChildren(line("strong", VERDICT[result.lean]), meter(result));
+    if (item.transcript) e.append(line("p", "“" + item.transcript + "”", "lie-quote"));
+    const reasons = result.cues.filter(c => Math.abs(c.push) >= .02).slice(0, 4);
+    if (reasons.length) {
+      const list = document.createElement("ul");
+      for (const c of reasons) list.append(line("li", c.name + (c.z > 0 ? ": more" : ": less") + " than their baseline, points to " + (c.push > 0 ? "lie" : "truth")));
+      e.append(list);
+    } else if (result.lean !== "unknown") e.append(line("p", "Nothing stood out from their baseline."));
+    if (item.contradiction) e.append(line("p", "Conflicts with an earlier answer: " + item.contradiction, "lie-conflict"));
+    if (item.question) e.append(line("p", "Ask next: " + item.question));
+    if (note) e.append(line("small", note));
+  }
+  function show() {
+    const view = $("lieVerdict"), visible = performance.now() - faceAt < 700;
+    $("lieState").textContent = !visible ? {far: "Face too small. Move closer.", turned: "Face turned away. Film them from the front.", none: "No face found. Point the camera at their face."}[problem || "none"]
+      : !baseline.ready ? "Baseline " + Math.round(baseline.progress * 100) + "%. Ask easy questions they have no reason to lie about, such as their morning or their job."
+      : answer ? "Listening to their answer…" : "Ready. Ask your question. Each answer is checked when they stop talking.";
+    view.hidden = false; view.dataset.lean = "";
+    view.textContent = !visible ? "NO FACE" : !baseline.ready ? "BASELINE " + Math.round(baseline.progress * 100) + "%" : answer ? "LISTENING" : "READY";
+    if (!baseline.ready || !answer) { $("lieLive").replaceChildren(); return; }
+    // Live readings while they speak. The verdict waits for the whole answer and its words.
+    const features = answer.result();
+    $("lieLive").replaceChildren(...Object.keys(CUES).filter(key => CUES[key].group !== "words").map(key => {
+      const z = baseline.z(key, features[key]), row = document.createElement("div");
+      row.append(line("span", CUES[key].name), line("span", z === null ? "–" : Math.abs(z) < .5 ? "normal" : z > 0 ? "▲ higher" : "▼ lower"));
+      return row;
+    }));
+  }
+  return {start, stop, hear, onResult, get running() { return running; }};
+}
